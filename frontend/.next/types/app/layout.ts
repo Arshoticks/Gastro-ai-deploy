@@ -1,4 +1,4 @@
-// File: /Users/nuray/Downloads/gasto-ai/frontend/app/layout.tsx
+// File: C:\Users\Admin\Desktop\Gastro-ai\frontend\app\layout.tsx
 import * as entry from '../../../app/layout.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 
