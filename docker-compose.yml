@@ -26,11 +26,15 @@ services:
       APP_ENV: ${APP_ENV:-development}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
-      OLLAMA_URL: http://ollama:11434
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      UPLOAD_DIR: /app/uploads
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-20}
+      OLLAMA_CHAT_TIMEOUT_SECONDS: ${OLLAMA_CHAT_TIMEOUT_SECONDS:-4.5}
       SENTENCE_TRANSFORMER_MODEL: ${SENTENCE_TRANSFORMER_MODEL:-}
     volumes:
       - ${LOCAL_MODEL_DIRECTORY:-./models}:/models:ro
+      - uploads_data:/app/uploads
     ports:
       - "8000:8000"
     depends_on:
@@ -67,3 +71,4 @@ services:
 volumes:
   postgres_data:
   ollama_data:
+  uploads_data:

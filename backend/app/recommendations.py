@@ -28,6 +28,24 @@ DIET_TAGS = {
     "gluten free": {"gluten-free", "gluten free"},
 }
 
+REQUEST_INGREDIENTS = {
+    "chicken": ("chicken", "куриц", "тауық"),
+    "rice": ("rice", "рис", "рисом", "рисе", "рису", "рисов", "күріш"),
+    "vegetables": ("vegetable", "veggie", "овощ"),
+}
+INGREDIENT_GROUPS = {
+    "chicken": ("chicken", "куриц", "тауық"),
+    "rice": ("rice", "рис", "рисом", "рисе", "рису", "рисов", "күріш"),
+    "vegetables": (
+        "vegetable", "veggie", "spinach", "carrot", "broccoli", "tomato",
+        "pepper", "onion", "pea", "corn", "lettuce", "cucumber", "cabbage",
+        "zucchini", "potato", "eggplant", "kale", "шпинат", "морков",
+        "брокколи", "помидор", "перец", "лук", "горошек", "кукуруз",
+        "салат", "огур", "капуст", "кабач", "картоф", "баклажан",
+    ),
+}
+_NEGATION_TERMS = {"avoid", "exclude", "excluding", "no", "not", "without", "без", "не"}
+
 _semantic_model: Any = None
 _semantic_model_checked = False
 _semantic_lock = threading.Lock()
@@ -42,7 +60,44 @@ def _values(value: Any) -> list[str]:
 
 
 def _normal(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+    return re.sub(r"[^\w]+", " ", value.lower(), flags=re.UNICODE).replace("_", " ").strip()
+
+
+def _contains_term(tokens: list[str], term: str) -> bool:
+    return any(token == term or (len(term) >= 4 and token.startswith(term)) for token in tokens)
+
+
+def ingredient_group_constraints(query: str) -> tuple[list[str], list[str]]:
+    tokens = _normal(query).split()
+    required = []
+    excluded = []
+    for group, terms in REQUEST_INGREDIENTS.items():
+        positive = False
+        negative = False
+        for index, token in enumerate(tokens):
+            if not any(token == term or (len(term) >= 4 and token.startswith(term)) for term in terms):
+                continue
+            preceding = tokens[max(0, index - 3):index]
+            if any(term in preceding for term in _NEGATION_TERMS):
+                negative = True
+                continue
+            if "don" in preceding and "t" in preceding:
+                negative = True
+                continue
+            positive = True
+        if positive:
+            required.append(group)
+        if negative:
+            excluded.append(group)
+    return required, excluded
+
+
+def _has_ingredient_groups(item: Any, groups: list[str]) -> bool:
+    ingredients = _normal(" ".join(_values(getattr(item, "ingredients", "")))).split()
+    return all(
+        any(_contains_term(ingredients, alias) for alias in INGREDIENT_GROUPS[group])
+        for group in groups
+    )
 
 
 def _terms(value: Any) -> set[str]:
@@ -77,7 +132,7 @@ def allergens_blocked(customer: Any, item: Any, extra_allergens: Any = None) -> 
         )
     )
     return any(
-        re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", item_text)
+        re.search(rf"(?<!\w){re.escape(term)}(?!\w)", item_text)
         for term in forbidden
     )
 
@@ -135,6 +190,7 @@ class RecommendationEngine:
         allergies = _values(getattr(customer, "allergies", ""))
         diet = _normal(getattr(customer, "diet", ""))
         normalized_query = _normal(query)
+        required_ingredients, excluded_ingredients = ingredient_group_constraints(query)
         requested_diet = next(
             (candidate for candidate in ("vegan", "vegetarian", "gluten free") if candidate in normalized_query),
             "",
@@ -189,6 +245,10 @@ class RecommendationEngine:
                 continue
             if allergens_blocked(customer, item, extra_allergens):
                 continue
+            if not _has_ingredient_groups(item, required_ingredients):
+                continue
+            if excluded_ingredients and _has_ingredient_groups(item, excluded_ingredients):
+                continue
             if requested_price is not None and item.price > requested_price:
                 continue
 
@@ -199,7 +259,7 @@ class RecommendationEngine:
 
             ingredient_text = _normal(" ".join(_values(getattr(item, "ingredients", ""))))
             if any(
-                re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", ingredient_text)
+                re.search(rf"(?<!\w){re.escape(term)}(?!\w)", ingredient_text)
                 for term in dislikes
             ):
                 continue

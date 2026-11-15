@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, KeyboardEvent, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { apiRequest } from "../lib/api";
 
 type SuggestedDish = {
@@ -9,19 +9,97 @@ type SuggestedDish = {
   price: number;
   match_reasons: string[];
 };
-type Message = { role: "guest" | "gasto"; text: string };
-type ChatResponse = { answer: string; mode: "rules" | "ollama"; recommendations: SuggestedDish[] };
+type AssistantMode = "dining" | "restaurant";
+type Message = { role: "guest" | "assistant"; text: string; sources?: string[] };
+type ChatResponse = {
+  answer: string;
+  mode: "rules" | "ollama";
+  assistant_mode?: AssistantMode;
+  data_sources?: string[];
+  ollama_status?: OllamaStatus;
+  recommendations: SuggestedDish[];
+};
+type OllamaStatus = {
+  reachable: boolean;
+  model: string;
+  model_available: boolean;
+  tool_calling_supported: boolean;
+  available: boolean;
+  error: string | null;
+};
 
-export default function ChatAssistant({ customerId }: { customerId: number | null }) {
+const diningQuestions = [
+  "Show me dishes that match my profile",
+  "What ingredients are in a dish?",
+  "Recommend something within my budget",
+];
+const restaurantQuestions = [
+  "Summarize this month's performance",
+  "Which dishes sold best this month?",
+  "Are any inventory items running low?",
+];
+
+export default function ChatAssistant({
+  customerId,
+  isStaff,
+  canAccessDining,
+}: {
+  customerId: number | null;
+  isStaff: boolean;
+  canAccessDining: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const [assistantMode, setAssistantMode] = useState<AssistantMode>(isStaff ? "restaurant" : "dining");
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [suggestions, setSuggestions] = useState<SuggestedDish[]>([]);
   const [busy, setBusy] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const [error, setError] = useState("");
-  const [mode, setMode] = useState<"rules" | "ollama" | null>(null);
+  const [aiMode, setAiMode] = useState<"rules" | "ollama" | null>(null);
+  const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null);
   const [retryMessage, setRetryMessage] = useState("");
   const busyRef = useRef(false);
+  const isRestaurantMode = isStaff && assistantMode === "restaurant";
+  const questions = isRestaurantMode ? restaurantQuestions : diningQuestions;
+
+  useEffect(() => {
+    let active = true;
+    if (!open || !isRestaurantMode || ollamaStatus) return;
+    setCheckingStatus(true);
+    apiRequest<OllamaStatus>("/ai/status")
+      .then((status) => {
+        if (active) setOllamaStatus(status);
+      })
+      .catch(() => {
+        if (active) {
+          setOllamaStatus({
+            reachable: false,
+            model: "configured model",
+            model_available: false,
+            tool_calling_supported: false,
+            available: false,
+            error: "AI status could not be checked. Restaurant records remain available as a local fallback.",
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setCheckingStatus(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, isRestaurantMode, ollamaStatus]);
+
+  function changeAssistantMode(nextMode: AssistantMode) {
+    if (nextMode === assistantMode) return;
+    setAssistantMode(nextMode);
+    setMessages([]);
+    setSuggestions([]);
+    setError("");
+    setRetryMessage("");
+    setAiMode(null);
+  }
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,14 +122,24 @@ export default function ChatAssistant({ customerId }: { customerId: number | nul
       const result = await apiRequest<ChatResponse>("/chat", {
         method: "POST",
         body: JSON.stringify({
-          ...(customerId === null ? {} : { customer_id: customerId }),
+          ...(assistantMode === "dining" && customerId !== null ? { customer_id: customerId } : {}),
+          assistant_mode: assistantMode,
           message,
-          history: conversation.slice(-12).map(({ role, text }) => ({ role, content: text })),
+          history: conversation.slice(-12).map(({ role, text }) => ({
+            role: role === "assistant" ? "gasto" : role,
+            content: text,
+          })),
         }),
-      });
-      setMessages((current) => [...current, { role: "gasto", text: result.answer }]);
+      }, 30_000);
+      setMessages((current) => [
+        ...current,
+        { role: "assistant", text: result.answer, sources: result.data_sources || [] },
+      ]);
       setSuggestions(result.recommendations || []);
-      setMode(result.mode);
+      setAiMode(result.mode);
+      if (result.assistant_mode === "restaurant" && result.ollama_status) {
+        setOllamaStatus(result.ollama_status);
+      }
       setRetryMessage("");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not reach the assistant.");
@@ -69,31 +157,66 @@ export default function ChatAssistant({ customerId }: { customerId: number | nul
     }
   }
 
+  const statusText = checkingStatus
+    ? "Checking local AI…"
+    : aiMode === "rules"
+      ? "Verified restaurant data · local fallback"
+      : ollamaStatus?.available
+        ? `Ollama connected · ${ollamaStatus.model}`
+        : "Verified restaurant data · AI unavailable";
+
   return (
     <div className="chat-assistant">
       {open && (
-        <section className="chat-panel" aria-label="Gasto dining assistant">
+        <section className="chat-panel" aria-label="Gastro ai personal assistant">
           <header className="chat-header">
             <div>
-              <span className="eyebrow">YOUR DINING COMPANION</span>
-              <h2>Ask Gasto</h2>
+              <span className="eyebrow">{isRestaurantMode ? "RESTAURANT BUSINESS MANAGER" : "YOUR PERSONAL DINING ASSISTANT"}</span>
+              <h2>Gastro ai</h2>
             </div>
             <button className="chat-close" type="button" onClick={() => setOpen(false)} aria-label="Close chat">×</button>
           </header>
+          {isStaff && canAccessDining && (
+            <div className="chat-mode-toggle" role="group" aria-label="Assistant mode">
+              <button type="button" disabled={busy} className={assistantMode === "restaurant" ? "active" : ""} onClick={() => changeAssistantMode("restaurant")}>
+                Restaurant manager
+              </button>
+              <button type="button" disabled={busy} className={assistantMode === "dining" ? "active" : ""} onClick={() => changeAssistantMode("dining")}>
+                Guest dining
+              </button>
+            </div>
+          )}
           <div className="chat-status">
-            <span className="chat-status-dot" />
-            {mode === "ollama" ? "Local AI recommendations" : "Menu and preference assistant"}
+            <span className={`chat-status-dot ${isRestaurantMode && !ollamaStatus?.available ? "is-offline" : ""}`} />
+            {isRestaurantMode ? statusText : aiMode === "ollama" ? "Local AI recommendations" : "Menu and preference assistant"}
           </div>
+          {isRestaurantMode && ollamaStatus?.error && (
+            <p className="chat-ai-warning" role="status">{ollamaStatus.error} The assistant can still summarize verified restaurant records.</p>
+          )}
           <div className="chat-messages" aria-live="polite">
             {messages.length === 0 && (
-              <p className="chat-intro">Ask about a dish, its ingredients or price, or tell me what you feel like eating.</p>
+              <>
+                <p className="chat-intro">
+                  {isRestaurantMode
+                    ? "Ask about recorded sales, menu performance, inventory alerts, or entered expenses. I use only data your staff role can access."
+                    : "I can use your saved guest profile and the available menu to help you find a thoughtful match. Confirm allergy details with restaurant staff."}
+                </p>
+                <div className="chat-quick-prompts" aria-label="Suggested questions">
+                  {questions.map((question) => (
+                    <button key={question} type="button" onClick={() => setDraft(question)}>{question}</button>
+                  ))}
+                </div>
+              </>
             )}
             {messages.map((message, index) => (
-              <div className={`chat-message ${message.role}`} key={`${message.role}-${index}`}>
-                {message.text}
+              <div className="chat-message-group" key={`${message.role}-${index}`}>
+                <div className={`chat-message ${message.role}`}>{message.text}</div>
+                {message.role === "assistant" && message.sources && message.sources.length > 0 && (
+                  <small className="chat-sources">Based on: {message.sources.join(" · ")}</small>
+                )}
               </div>
             ))}
-            {busy && <div className="chat-message gasto">Finding a thoughtful match…</div>}
+            {busy && <div className="chat-message assistant" role="status">{isRestaurantMode ? "Reviewing restaurant records…" : "Finding a thoughtful match…"}</div>}
             {error && (
               <div className="chat-error" role="alert">
                 <p>{error}</p>
@@ -122,16 +245,16 @@ export default function ChatAssistant({ customerId }: { customerId: number | nul
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="What sounds good?"
-              aria-label="Ask the dining assistant"
+              placeholder={isRestaurantMode ? "Ask about your restaurant…" : "What sounds good?"}
+              aria-label={isRestaurantMode ? "Ask the restaurant manager assistant" : "Ask the dining assistant"}
               maxLength={1000}
               rows={1}
-              disabled={busy}
+              disabled={busy || (isRestaurantMode && checkingStatus)}
             />
-            <button className="button dark" type="submit" disabled={busy || !draft.trim() || customerId === null} aria-label="Send message">→</button>
+            <button className="button dark" type="submit" disabled={busy || (isRestaurantMode && checkingStatus) || !draft.trim() || (assistantMode === "dining" && customerId === null)} aria-label="Send message">→</button>
           </form>
-          {customerId === null && <p className="chat-footnote">Select a guest profile before starting a conversation.</p>}
-          <p className="chat-footnote">Allergy details must always be confirmed with restaurant staff.</p>
+          {assistantMode === "dining" && customerId === null && <p className="chat-footnote">Select a guest profile before starting a conversation.</p>}
+          {assistantMode === "dining" && <p className="chat-footnote">Allergy details must always be confirmed with restaurant staff.</p>}
         </section>
       )}
       <button
@@ -139,10 +262,10 @@ export default function ChatAssistant({ customerId }: { customerId: number | nul
         className={`chat-launcher ${open ? "is-open" : ""}`}
         onClick={() => setOpen((current) => !current)}
         aria-expanded={open}
-        aria-label={open ? "Close dining assistant" : "Open dining assistant"}
+        aria-label={open ? "Close Gastro ai assistant" : "Open Gastro ai assistant"}
       >
         {open ? "×" : "✳"}
-        {!open && <span>Ask Gasto</span>}
+        {!open && <span>Ask Gastro ai</span>}
       </button>
     </div>
   );

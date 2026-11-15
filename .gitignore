@@ -3,10 +3,12 @@
 node_modules/
 frontend/node_modules/
 backend/node_modules/
+backend/uploads/
 
 # Next.js
 .next/
 frontend/.next/
+frontend/.next-validation/
 backend/.next/
 
 # Python
@@ -21,3 +23,7 @@ __pycache__/
 
 # macOS
 .DS_Store
+*.tsbuildinfo
+frontend/.next/
+frontend/.next/
+frontend/.next-validation/

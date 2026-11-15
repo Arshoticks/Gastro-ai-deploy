@@ -1,5 +1,6 @@
-from fastapi import FastAPI, Depends, HTTPException, Query, Request, Response
+from fastapi import FastAPI, Depends, HTTPException, Query, Request as FastAPIRequest, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 from sqlalchemy import func, inspect, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -9,7 +10,9 @@ import json
 import logging
 import os
 import re
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -24,12 +27,26 @@ from .auth import (
     set_session_cookie,
     verify_password,
 )
-from .models import Account, Customer, MenuItem, Order
+from .models import Account, Customer, Expense, InventoryItem, MenuItem, MenuRecipeIngredient, Order, RestaurantSettings, StaffProfile, StockMovement
 from .recommendations import allergens_blocked, recommendation_engine
-from .schemas import ChatRequest, GuestRegistration, LoginRequest, OrderCreate, PreferencesUpdate, RatingUpdate
+from .schemas import ChatRequest, ExpenseWrite, GuestRegistration, InventoryItemCreate, InventoryItemUpdate, LoginRequest, MenuItemWrite, MenuRecipeWrite, OrderCreate, OrderStatusUpdate, PreferencesUpdate, RatingUpdate, RestaurantSettingsWrite, StaffCreate, StaffUpdate, StockMovementWrite
+from .ollama_restaurant import ask_restaurant_assistant, ollama_base_url, ollama_status
 
-app = FastAPI(title="Gasto AI API", version="1.0.0")
+app = FastAPI(title="Gastro ai API", version="1.0.0")
 logger = logging.getLogger(__name__)
+UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(Path(__file__).resolve().parents[1] / "uploads"))).resolve()
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+IMAGE_TYPES = {
+    "image/jpeg": (".jpg", lambda content: content.startswith(b"\xff\xd8\xff")),
+    "image/png": (".png", lambda content: content.startswith(b"\x89PNG\r\n\x1a\n")),
+    "image/webp": (".webp", lambda content: content.startswith(b"RIFF") and content[8:12] == b"WEBP"),
+}
+STAFF_PERMISSIONS = {
+    "manager": {"inventory", "menu", "orders", "finance", "staff", "settings", "customers"},
+    "chef": {"inventory", "menu"},
+    "server": {"orders", "customers"},
+    "cashier": {"orders", "finance"},
+}
 origins = os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
 app.add_middleware(
     CORSMiddleware,
@@ -38,6 +55,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR), check_dir=False), name="uploads")
+
+def require_staff_permission(account: Account, permission: str) -> None:
+    require_staff(account)
+    profile = account.staff_profile
+    staff_role = profile.staff_role if profile else "manager"
+    if permission not in STAFF_PERMISSIONS[staff_role]:
+        raise HTTPException(status_code=403, detail=f"Your staff role does not have {permission} permission")
 
 def csv_list(value: str) -> list[str]:
     return [part.strip() for part in (value or "").split(",") if part.strip()]
@@ -62,6 +87,85 @@ def serialize_menu(item: MenuItem):
         "price": item.price, "available": bool(item.available),
         "cuisine": item.cuisine, "spice_level": item.spice_level,
         "allergen_info_complete": bool(item.allergen_info_complete),
+        "image_url": item.image_url,
+    }
+
+def serialize_inventory_item(item: InventoryItem):
+    return {
+        "id": item.id, "name": item.name, "unit": item.unit,
+        "quantity": item.quantity, "low_stock_threshold": item.low_stock_threshold,
+        "low_stock": item.quantity <= item.low_stock_threshold, "is_active": item.is_active,
+        "unit_cost": item.unit_cost,
+    }
+
+def serialize_menu_recipe(db: Session, menu_item: MenuItem):
+    rows = db.query(MenuRecipeIngredient, InventoryItem).join(
+        InventoryItem, InventoryItem.id == MenuRecipeIngredient.inventory_item_id
+    ).filter(
+        MenuRecipeIngredient.menu_item_id == menu_item.id
+    ).order_by(MenuRecipeIngredient.id).all()
+    ingredients = []
+    complete_cost = bool(rows)
+    total_cost = 0.0
+    for recipe_line, inventory_item in rows:
+        line_cost = None
+        if inventory_item.is_active and inventory_item.unit_cost is not None:
+            line_cost = round(recipe_line.quantity_per_serving * inventory_item.unit_cost, 2)
+            total_cost += line_cost
+        else:
+            complete_cost = False
+        ingredients.append({
+            "inventory_item_id": inventory_item.id,
+            "name": inventory_item.name,
+            "unit": inventory_item.unit,
+            "quantity_per_serving": recipe_line.quantity_per_serving,
+            "unit_cost": inventory_item.unit_cost,
+            "estimated_line_cost": line_cost,
+            "is_active": inventory_item.is_active,
+        })
+    estimated_food_cost = round(total_cost, 2) if complete_cost else None
+    return {
+        "menu_item_id": menu_item.id,
+        "menu_item_name": menu_item.name,
+        "menu_price": menu_item.price,
+        "ingredients": ingredients,
+        "estimated_food_cost_per_serving": estimated_food_cost,
+        "estimated_gross_profit_per_serving": (
+            round(menu_item.price - estimated_food_cost, 2)
+            if estimated_food_cost is not None else None
+        ),
+        "estimated_gross_margin_percent": (
+            round((menu_item.price - estimated_food_cost) / menu_item.price * 100, 2)
+            if estimated_food_cost is not None and menu_item.price > 0 else None
+        ),
+        "cost_basis": "Current ingredient unit costs; this is not historical cost accounting.",
+        "recipe_complete": bool(rows),
+        "cost_complete": complete_cost,
+    }
+
+def serialize_movement(movement: StockMovement):
+    return {
+        "id": movement.id, "item_id": movement.item_id, "delta": movement.delta,
+        "reason": movement.reason, "created_at": movement.created_at.isoformat(),
+        "created_by_account_id": movement.created_by_account_id,
+    }
+
+def serialize_expense(expense: Expense):
+    return {
+        "id": expense.id, "category": expense.category, "amount": expense.amount,
+        "incurred_on": expense.incurred_on.isoformat(), "notes": expense.notes,
+        "is_void": expense.is_void,
+    }
+
+def serialize_staff(profile: StaffProfile):
+    return {
+        "account_id": profile.account_id,
+        "email": profile.account.email,
+        "full_name": profile.full_name,
+        "job_title": profile.job_title,
+        "staff_role": profile.staff_role,
+        "permissions": sorted(STAFF_PERMISSIONS[profile.staff_role]),
+        "is_active": profile.account.is_active,
     }
 
 def migrate_schema():
@@ -78,10 +182,14 @@ def migrate_schema():
             "cuisine": "VARCHAR(80) NOT NULL DEFAULT 'Unknown'",
             "spice_level": "INTEGER NOT NULL DEFAULT 0",
             "allergen_info_complete": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "image_url": "VARCHAR(255)",
         },
         "orders": {
             "item_id": "INTEGER REFERENCES menu_items(id)",
             "rating": "INTEGER",
+        },
+        "inventory_items": {
+            "unit_cost": "FLOAT",
         },
     }
     with engine.begin() as connection:
@@ -166,12 +274,15 @@ def health():
     return {"status": "ok", "database": "ok"}
 
 def serialize_session(account: Account):
+    staff_profile = account.staff_profile if account.role == "staff" else None
     return {
         "id": account.id,
         "email": account.email,
         "role": account.role,
         "customer_id": account.customer_id,
-        "name": account.customer.name if account.customer else account.email,
+        "name": account.customer.name if account.customer else staff_profile.full_name if staff_profile else account.email,
+        "staff_role": staff_profile.staff_role if staff_profile else "manager" if account.role == "staff" else None,
+        "permissions": sorted(STAFF_PERMISSIONS[staff_profile.staff_role]) if staff_profile else sorted(STAFF_PERMISSIONS["manager"]) if account.role == "staff" else [],
     }
 
 @app.post("/auth/register", status_code=201)
@@ -224,6 +335,393 @@ def logout(response: Response, account: Account = Depends(get_current_account)):
 def get_menu(db: Session = Depends(get_db)):
     return [serialize_menu(item) for item in db.query(MenuItem).filter(MenuItem.available == 1).all()]
 
+@app.get("/menu/manage")
+def get_managed_menu(db: Session = Depends(get_db), account: Account = Depends(require_staff)):
+    require_staff_permission(account, "menu")
+    return [serialize_menu(item) for item in db.query(MenuItem).order_by(MenuItem.id).all()]
+
+@app.post("/menu", status_code=201)
+def create_menu_item(
+    data: MenuItemWrite,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "menu")
+    item = MenuItem(
+        name=data.name.strip(),
+        category=data.category.strip(),
+        description=data.description.strip(),
+        ingredients=",".join(data.ingredients),
+        allergens=",".join(data.allergens),
+        diet_tags=",".join(data.diet_tags),
+        price=data.price,
+        available=int(data.available),
+        cuisine=data.cuisine.strip(),
+        spice_level=data.spice_level,
+        allergen_info_complete=data.allergen_info_complete,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return serialize_menu(item)
+
+@app.put("/menu/{item_id}")
+def update_menu_item(
+    item_id: int,
+    data: MenuItemWrite,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "menu")
+    item = db.query(MenuItem).filter(MenuItem.id == item_id).first()
+    if not item:
+        raise HTTPException(404, "Menu item not found")
+    item.name = data.name.strip()
+    item.category = data.category.strip()
+    item.description = data.description.strip()
+    item.ingredients = ",".join(data.ingredients)
+    item.allergens = ",".join(data.allergens)
+    item.diet_tags = ",".join(data.diet_tags)
+    item.price = data.price
+    item.available = int(data.available)
+    item.cuisine = data.cuisine.strip()
+    item.spice_level = data.spice_level
+    item.allergen_info_complete = data.allergen_info_complete
+    db.commit()
+    db.refresh(item)
+    return serialize_menu(item)
+
+@app.delete("/menu/{item_id}", status_code=204)
+def archive_menu_item(
+    item_id: int,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "menu")
+    item = db.query(MenuItem).filter(MenuItem.id == item_id).first()
+    if not item:
+        raise HTTPException(404, "Menu item not found")
+    item.available = 0
+    db.commit()
+    return Response(status_code=204)
+
+def require_recipe_permissions(account: Account) -> None:
+    require_staff_permission(account, "menu")
+    require_staff_permission(account, "inventory")
+
+@app.get("/menu/{item_id}/recipe")
+def get_menu_recipe(
+    item_id: int,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_recipe_permissions(account)
+    menu_item = db.query(MenuItem).filter(MenuItem.id == item_id).first()
+    if not menu_item:
+        raise HTTPException(404, "Menu item not found")
+    return serialize_menu_recipe(db, menu_item)
+
+@app.put("/menu/{item_id}/recipe")
+def update_menu_recipe(
+    item_id: int,
+    data: MenuRecipeWrite,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_recipe_permissions(account)
+    menu_item = db.query(MenuItem).filter(MenuItem.id == item_id).first()
+    if not menu_item:
+        raise HTTPException(404, "Menu item not found")
+    item_ids = [line.inventory_item_id for line in data.ingredients]
+    inventory_items = db.query(InventoryItem).filter(
+        InventoryItem.id.in_(item_ids),
+        InventoryItem.is_active.is_(True),
+    ).all() if item_ids else []
+    if len(inventory_items) != len(item_ids):
+        raise HTTPException(422, "Each recipe ingredient must reference an active inventory item")
+    db.query(MenuRecipeIngredient).filter(
+        MenuRecipeIngredient.menu_item_id == menu_item.id
+    ).delete(synchronize_session=False)
+    db.add_all([
+        MenuRecipeIngredient(
+            menu_item_id=menu_item.id,
+            inventory_item_id=line.inventory_item_id,
+            quantity_per_serving=line.quantity_per_serving,
+        )
+        for line in data.ingredients
+    ])
+    db.commit()
+    return serialize_menu_recipe(db, menu_item)
+
+def remove_uploaded_image(image_url: str | None) -> None:
+    if not image_url or not image_url.startswith("/uploads/"):
+        return
+    image_path = UPLOAD_DIR / Path(image_url).name
+    if image_path.parent == UPLOAD_DIR and image_path.is_file():
+        image_path.unlink()
+
+@app.post("/menu/{item_id}/image")
+async def upload_menu_image(
+    item_id: int,
+    request: FastAPIRequest,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "menu")
+    item = db.query(MenuItem).filter(MenuItem.id == item_id).first()
+    if not item:
+        raise HTTPException(404, "Menu item not found")
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    image_type = IMAGE_TYPES.get(content_type)
+    if image_type is None:
+        raise HTTPException(415, "Upload a JPEG, PNG, or WebP image")
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > MAX_IMAGE_BYTES:
+            raise HTTPException(413, "Images must be 5 MB or smaller")
+    content = bytes(content)
+    if not image_type[1](content):
+        raise HTTPException(415, "The uploaded file does not match its image type")
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    filename = f"{uuid4().hex}{image_type[0]}"
+    image_path = UPLOAD_DIR / filename
+    image_path.write_bytes(content)
+    previous_url = item.image_url
+    item.image_url = f"/uploads/{filename}"
+    try:
+        db.commit()
+        db.refresh(item)
+    except SQLAlchemyError as error:
+        db.rollback()
+        image_path.unlink(missing_ok=True)
+        logger.error("Could not save uploaded menu image (%s)", type(error).__name__)
+        raise HTTPException(500, "Could not save the menu image") from None
+    remove_uploaded_image(previous_url)
+    return serialize_menu(item)
+
+@app.delete("/menu/{item_id}/image")
+def delete_menu_image(
+    item_id: int,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "menu")
+    item = db.query(MenuItem).filter(MenuItem.id == item_id).first()
+    if not item:
+        raise HTTPException(404, "Menu item not found")
+    previous_url = item.image_url
+    item.image_url = None
+    db.commit()
+    remove_uploaded_image(previous_url)
+    return Response(status_code=204)
+
+@app.get("/inventory")
+def get_inventory(db: Session = Depends(get_db), account: Account = Depends(require_staff)):
+    require_staff_permission(account, "inventory")
+    items = db.query(InventoryItem).filter(InventoryItem.is_active.is_(True)).order_by(InventoryItem.name).all()
+    return [serialize_inventory_item(item) for item in items]
+
+@app.post("/inventory", status_code=201)
+def create_inventory_item(
+    data: InventoryItemCreate,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "inventory")
+    item = InventoryItem(
+        name=data.name, unit=data.unit, quantity=data.starting_quantity,
+        low_stock_threshold=data.low_stock_threshold,
+        unit_cost=data.unit_cost,
+    )
+    db.add(item)
+    db.flush()
+    if data.starting_quantity:
+        db.add(StockMovement(
+            item_id=item.id, delta=data.starting_quantity,
+            reason="Opening balance", created_by_account_id=account.id,
+        ))
+    db.commit()
+    db.refresh(item)
+    return serialize_inventory_item(item)
+
+@app.put("/inventory/{item_id}")
+def update_inventory_item(
+    item_id: int,
+    data: InventoryItemUpdate,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "inventory")
+    item = db.query(InventoryItem).filter(InventoryItem.id == item_id).first()
+    if not item:
+        raise HTTPException(404, "Inventory item not found")
+    if data.unit != item.unit and db.query(StockMovement.id).filter(StockMovement.item_id == item_id).first():
+        raise HTTPException(409, "Unit cannot be changed after stock movements have been recorded")
+    item.name = data.name
+    item.unit = data.unit
+    item.low_stock_threshold = data.low_stock_threshold
+    item.is_active = data.is_active
+    if "unit_cost" in data.model_fields_set:
+        item.unit_cost = data.unit_cost
+    db.commit()
+    db.refresh(item)
+    return serialize_inventory_item(item)
+
+@app.delete("/inventory/{item_id}", status_code=204)
+def archive_inventory_item(
+    item_id: int,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "inventory")
+    item = db.query(InventoryItem).filter(InventoryItem.id == item_id).first()
+    if not item:
+        raise HTTPException(404, "Inventory item not found")
+    item.is_active = False
+    db.commit()
+    return Response(status_code=204)
+
+@app.post("/inventory/{item_id}/movements", status_code=201)
+def create_stock_movement(
+    item_id: int,
+    data: StockMovementWrite,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "inventory")
+    item = db.query(InventoryItem).filter(
+        InventoryItem.id == item_id, InventoryItem.is_active.is_(True)
+    ).with_for_update().first()
+    if not item:
+        raise HTTPException(404, "Active inventory item not found")
+    if item.quantity + data.delta < 0:
+        raise HTTPException(422, "Stock cannot be reduced below zero")
+    item.quantity += data.delta
+    movement = StockMovement(
+        item_id=item.id, delta=data.delta, reason=data.reason,
+        created_by_account_id=account.id,
+    )
+    db.add(movement)
+    db.commit()
+    db.refresh(movement)
+    return serialize_movement(movement)
+
+@app.get("/inventory/movements")
+def get_stock_movements(
+    item_id: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "inventory")
+    query = db.query(StockMovement).order_by(StockMovement.created_at.desc(), StockMovement.id.desc())
+    if item_id is not None:
+        query = query.filter(StockMovement.item_id == item_id)
+    return [serialize_movement(movement) for movement in query.limit(limit).all()]
+
+@app.get("/staff")
+def get_staff(db: Session = Depends(get_db), account: Account = Depends(require_staff)):
+    require_staff_permission(account, "staff")
+    accounts = db.query(Account).filter(Account.role == "staff").order_by(Account.id).all()
+    staff = []
+    for member in accounts:
+        if member.staff_profile:
+            staff.append(serialize_staff(member.staff_profile))
+        else:
+            staff.append({
+                "account_id": member.id, "email": member.email, "full_name": member.email,
+                "job_title": "Legacy staff", "staff_role": "manager",
+                "permissions": sorted(STAFF_PERMISSIONS["manager"]), "is_active": member.is_active,
+            })
+    return staff
+
+@app.post("/staff", status_code=201)
+def create_staff_member(
+    data: StaffCreate,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "staff")
+    existing = db.query(Account).filter(func.lower(Account.email) == data.email).first()
+    existing_customer = db.query(Customer).filter(func.lower(Customer.email) == data.email).first()
+    if existing or existing_customer:
+        raise HTTPException(409, "This email address is already in use")
+    member = Account(email=data.email, password_hash=hash_password(data.password), role="staff")
+    db.add(member)
+    try:
+        db.flush()
+        profile = StaffProfile(
+            account_id=member.id, full_name=data.full_name,
+            job_title=data.job_title.strip(), staff_role=data.staff_role,
+        )
+        db.add(profile)
+        db.commit()
+        db.refresh(profile)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "This email address is already in use") from None
+    return serialize_staff(profile)
+
+@app.put("/staff/{account_id}")
+def update_staff_member(
+    account_id: int,
+    data: StaffUpdate,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "staff")
+    member = db.query(Account).filter(Account.id == account_id, Account.role == "staff").first()
+    if not member:
+        raise HTTPException(404, "Staff account not found")
+    if account_id == account.id and (not data.is_active or data.staff_role != "manager"):
+        raise HTTPException(409, "You cannot deactivate or demote your own staff account")
+    profile = member.staff_profile
+    if profile is None:
+        profile = StaffProfile(account_id=member.id, full_name=data.full_name)
+        db.add(profile)
+    profile.full_name = data.full_name
+    profile.job_title = data.job_title.strip()
+    profile.staff_role = data.staff_role
+    member.is_active = data.is_active
+    db.commit()
+    db.refresh(profile)
+    return serialize_staff(profile)
+
+@app.get("/settings")
+def get_restaurant_settings(db: Session = Depends(get_db), account: Account = Depends(require_staff)):
+    require_staff_permission(account, "settings")
+    settings = db.query(RestaurantSettings).filter(RestaurantSettings.id == 1).first()
+    if not settings:
+        return {
+            "configured": False, "name": "", "address": "", "phone": "", "email": "",
+            "currency": "KZT", "timezone": "Asia/Almaty", "opening_hours": "",
+        }
+    return {"configured": True, **{
+        key: getattr(settings, key)
+        for key in ("name", "address", "phone", "email", "currency", "timezone", "opening_hours")
+    }}
+
+@app.put("/settings")
+def update_restaurant_settings(
+    data: RestaurantSettingsWrite,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "settings")
+    settings = db.query(RestaurantSettings).filter(RestaurantSettings.id == 1).first()
+    if settings is None:
+        settings = RestaurantSettings(id=1)
+        db.add(settings)
+    for key, value in data.model_dump().items():
+        setattr(settings, key, value.strip() if isinstance(value, str) else value)
+    db.commit()
+    db.refresh(settings)
+    return {"configured": True, **{
+        key: getattr(settings, key)
+        for key in ("name", "address", "phone", "email", "currency", "timezone", "opening_hours")
+    }}
+
 @app.get("/menu/recommendations")
 def recommendations(
     customer_id: int | None = Query(default=None, ge=1),
@@ -266,6 +764,7 @@ def recommendations(
 
 @app.get("/customers")
 def get_customers(db: Session = Depends(get_db), account: Account = Depends(require_staff)):
+    require_staff_permission(account, "customers")
     customers = db.query(Customer).order_by(Customer.id).all()
     return [serialize_customer(customer) for customer in customers]
 
@@ -275,6 +774,8 @@ def get_customer(
     db: Session = Depends(get_db),
     account: Account = Depends(get_current_account),
 ):
+    if account.role == "staff":
+        require_staff_permission(account, "customers")
     require_customer_access(account, customer_id)
     c = db.query(Customer).filter(Customer.id == customer_id).first()
     if not c:
@@ -288,6 +789,8 @@ def update_preferences(
     db: Session = Depends(get_db),
     account: Account = Depends(get_current_account),
 ):
+    if account.role == "staff":
+        require_staff_permission(account, "customers")
     require_customer_access(account, customer_id)
     c = db.query(Customer).filter(Customer.id == customer_id).first()
     if not c:
@@ -319,6 +822,8 @@ def get_orders(
     db: Session = Depends(get_db),
     account: Account = Depends(get_current_account),
 ):
+    if account.role == "staff":
+        require_staff_permission(account, "orders")
     query = db.query(Order).order_by(Order.created_at.desc())
     if account.role == "guest":
         if account.customer_id is None:
@@ -336,6 +841,8 @@ def create_order(
     db: Session = Depends(get_db),
     account: Account = Depends(get_current_account),
 ):
+    if account.role == "staff":
+        require_staff_permission(account, "orders")
     if account.role == "guest":
         customer_id = account.customer_id
         if customer_id is None:
@@ -357,6 +864,22 @@ def create_order(
     db.refresh(order)
     return {"id": order.id, "message": "Order recorded", "total": order.total}
 
+@app.put("/orders/{order_id}/status")
+def update_order_status(
+    order_id: int,
+    data: OrderStatusUpdate,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "orders")
+    order = db.query(Order).filter(Order.id == order_id).first()
+    if not order:
+        raise HTTPException(404, "Order not found")
+    order.status = data.status
+    db.commit()
+    db.refresh(order)
+    return {"id": order.id, "status": order.status}
+
 @app.put("/orders/{order_id}/rating")
 def rate_order(
     order_id: int,
@@ -364,6 +887,8 @@ def rate_order(
     db: Session = Depends(get_db),
     account: Account = Depends(get_current_account),
 ):
+    if account.role == "staff":
+        require_staff_permission(account, "orders")
     order = db.query(Order).filter(Order.id == order_id).first()
     if not order:
         raise HTTPException(404, "Order not found")
@@ -397,6 +922,47 @@ def _item_mentioned(message: str, item: MenuItem) -> bool:
         for word in item.name.lower().split()
     )
 
+_DINING_COPY = {
+    "en": {
+        "details": "{name} costs {price:,.0f} ₸. Ingredients on file: {ingredients}.",
+        "not_listed": "not provided",
+        "allergens": " Declared allergens: {allergens}.",
+        "incomplete": " Allergy information for this dish is incomplete, so I cannot confirm it is safe.",
+        "excluded": " This dish conflicts with your saved allergy profile and is excluded from recommendations.",
+        "confirm": " Please confirm ingredients and cross-contact with restaurant staff.",
+        "suggestion": "From the available menu, I recommend: {suggestions}.",
+        "no_match": "I couldn't find an available dish matching your request. Please ask the restaurant team for help.",
+        "allergy_note": " Dishes with matching or incomplete allergen information were excluded; staff should still verify cross-contact.",
+    },
+    "ru": {
+        "details": "{name} стоит {price:,.0f} ₸. В составе по меню указано: {ingredients}.",
+        "not_listed": "не указано",
+        "allergens": " Указанные аллергены: {allergens}.",
+        "incomplete": " Информация об аллергенах неполная, поэтому я не могу подтвердить безопасность блюда.",
+        "excluded": " Это блюдо не подходит к сохранённому профилю аллергий и исключено из рекомендаций.",
+        "confirm": " Пожалуйста, уточните состав и возможный контакт с аллергенами у сотрудников ресторана.",
+        "suggestion": "Из доступного меню могу предложить: {suggestions}.",
+        "no_match": "В доступном меню не нашлось блюда, подходящего под ваш запрос. Уточните варианты у команды ресторана.",
+        "allergy_note": " Блюда с совпадающими аллергенами или неполной информацией исключены; возможный контакт с аллергенами нужно уточнить у сотрудников.",
+    },
+}
+
+
+def _chat_language(message: str) -> str:
+    return "ru" if re.search(r"[\u0400-\u04ff]", message) else "en"
+
+
+def _recommendation_answer(message: str, ranked: list[dict[str, Any]]) -> str:
+    copy = _DINING_COPY[_chat_language(message)]
+    if not ranked:
+        return copy["no_match"]
+    suggestions = "; ".join(
+        f"{result['item'].name} ({result['item'].price:,.0f} ₸)"
+        for result in ranked[:3]
+    )
+    return copy["suggestion"].format(suggestions=suggestions)
+
+
 def _fallback_chat(
     message: str,
     customer: Customer,
@@ -404,41 +970,40 @@ def _fallback_chat(
     ranked: list[dict[str, Any]],
     extra_allergens: list[str] | None = None,
 ) -> str:
+    copy = _DINING_COPY[_chat_language(message)]
     mentioned = next((item for item in menu if _item_mentioned(message, item)), None)
     asks_details = any(
         word in message.lower()
         for word in (
             "ingredient", "contain", "price", "cost", "safe", "allergy", "allergic",
-            "сколько", "состав", "стоит", "аллерген", "безопас", "аллерги", "можно ли",
+            "сколько", "состав", "стоит", "цена", "стоимость", "ингредиент", "аллерген",
+            "безопас", "аллерги", "можно ли", "содержит",
         )
     )
     if mentioned and asks_details:
-        answer = f"{mentioned.name} costs {mentioned.price:,.0f} ₸. Ingredients on file: {', '.join(csv_list(mentioned.ingredients)) or 'not provided'}."
+        answer = copy["details"].format(
+            name=mentioned.name,
+            price=mentioned.price,
+            ingredients=", ".join(csv_list(mentioned.ingredients)) or copy["not_listed"],
+        )
         if mentioned.allergens:
-            answer += f" Declared allergens: {', '.join(csv_list(mentioned.allergens))}."
+            answer += copy["allergens"].format(allergens=", ".join(csv_list(mentioned.allergens)))
         if (customer.allergies or extra_allergens) and not mentioned.allergen_info_complete:
-            answer += " Allergy information for this dish is incomplete, so I cannot confirm it is safe."
+            answer += copy["incomplete"]
         elif (customer.allergies or extra_allergens) and allergens_blocked(customer, mentioned, extra_allergens):
-            answer += " This dish conflicts with your saved allergy profile and is excluded from recommendations."
+            answer += copy["excluded"]
         else:
-            answer += " Please confirm ingredients and cross-contact with restaurant staff."
+            answer += copy["confirm"]
         return answer
 
-    if ranked:
-        suggestions = "; ".join(
-            f"{result['item'].name} ({result['item'].price:,.0f} ₸) — {', '.join(result['reasons'][:2])}"
-            for result in ranked[:3]
-        )
-        answer = f"Based on your saved preferences, you could try: {suggestions}."
-    else:
-        answer = "I couldn't find a dish matching your saved preferences. Ask the restaurant team to help."
+    answer = _recommendation_answer(message, ranked)
     if customer.allergies or extra_allergens:
-        answer += " I excluded dishes with matching or incomplete allergen information; staff must still verify cross-contact."
+        answer += copy["allergy_note"]
     return answer
 
 def _ask_ollama(message: str, customer: Customer, menu: list[MenuItem], history: list[dict[str, str]]) -> list[int] | None:
-    base_url = os.getenv("OLLAMA_URL", "http://ollama:11434").rstrip("/")
-    model = os.getenv("OLLAMA_MODEL", "llama3.2:3b")
+    base_url = ollama_base_url()
+    model = os.getenv("OLLAMA_MODEL", "qwen3:1.7b").strip()
     context = [
         {
             "name": item.name, "price": item.price, "ingredients": csv_list(item.ingredients),
@@ -462,27 +1027,44 @@ def _ask_ollama(message: str, customer: Customer, menu: list[MenuItem], history:
         "Select up to three menu item IDs from the supplied menu that best answer the guest's dining request. "
         "Return only a JSON object with this exact shape: {\"recommended_item_ids\": [1, 2]}. "
         "Use only IDs in the supplied menu. Do not include commentary. "
+        "When the guest requests ingredients, select only dishes whose recorded ingredients support every requested ingredient. "
+        "Do not infer ingredients that are not listed. If nothing fits, return an empty list. "
         "Never claim a dish is safe for an allergy; the restaurant must confirm ingredients and cross-contact. "
         f"Guest preferences: {json.dumps(guest_context)}. "
         f"Recent conversation: {json.dumps(history)}. "
         f"Candidate menu: {json.dumps(context)}. Guest request: {message}"
     )
-    payload = json.dumps({"model": model, "prompt": prompt, "stream": False}).encode("utf-8")
+    payload = json.dumps({
+        "model": model,
+        "prompt": prompt,
+        "stream": False,
+        "format": "json",
+        "think": False,
+        "options": {"temperature": 0},
+    }).encode("utf-8")
 
     def send_request():
         request = Request(
             f"{base_url}/api/generate", data=payload,
             headers={"Content-Type": "application/json"}, method="POST",
         )
-        with urlopen(request, timeout=float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "2"))) as response:
+        with urlopen(request, timeout=float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "20"))) as response:
             result = json.loads(response.read().decode("utf-8"))
+            if not isinstance(result, dict):
+                return None
             answer = result.get("response")
             if not isinstance(answer, str):
                 return None
             selection = json.loads(answer)
+            if not isinstance(selection, dict):
+                return None
             ids = selection.get("recommended_item_ids")
             allowed_ids = {item.id for item in menu}
-            if not isinstance(ids, list) or any(type(item_id) is not int or item_id not in allowed_ids for item_id in ids):
+            if (
+                not isinstance(ids, list)
+                or not ids
+                or any(type(item_id) is not int or item_id not in allowed_ids for item_id in ids)
+            ):
                 return None
             return ids[:3]
 
@@ -491,6 +1073,10 @@ def _ask_ollama(message: str, customer: Customer, menu: list[MenuItem], history:
     except (HTTPError, URLError, TimeoutError, OSError, ValueError):
         logger.info("Ollama is unavailable or returned an invalid selection; using the local rule-based assistant")
         return None
+
+@app.get("/ai/status", dependencies=[Depends(require_staff)])
+def get_ai_status():
+    return ollama_status(force_refresh=True)
 
 @app.post("/chat")
 async def chat(
@@ -502,7 +1088,31 @@ async def chat(
         customer_id = account.customer_id
         if customer_id is None:
             raise HTTPException(status_code=403, detail="Guest profile is not available")
+    elif data.assistant_mode == "restaurant":
+        profile = account.staff_profile
+        staff_role = profile.staff_role if profile else "manager"
+        permissions = set(STAFF_PERMISSIONS.get(staff_role, set()))
+        if not permissions.intersection({"orders", "menu", "inventory", "finance"}):
+            raise HTTPException(
+                status_code=403,
+                detail="Your staff role does not have access to restaurant analytics",
+            )
+        try:
+            return await ask_restaurant_assistant(
+                data.message,
+                [{"role": turn.role, "content": turn.content} for turn in data.history],
+                db,
+                permissions,
+            )
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Restaurant analytics configuration is invalid: {error}",
+            ) from error
     else:
+        require_staff_permission(account, "customers")
         customer_id = data.customer_id
     if customer_id is None:
         raise HTTPException(status_code=422, detail="A customer must be selected")
@@ -519,11 +1129,12 @@ async def chat(
         word in data.message.lower()
         for word in (
             "ingredient", "contain", "price", "cost", "safe", "allergy", "allergic",
-            "сколько", "состав", "стоит", "аллерген", "безопас", "аллерги", "можно ли",
+            "сколько", "состав", "стоит", "цена", "стоимость", "ингредиент", "аллерген",
+            "безопас", "аллерги", "можно ли", "содержит",
         )
     )
     selected_ids = None
-    if not mentioned and not asks_details:
+    if not mentioned and not asks_details and chat_menu:
         history = [
             {"role": turn.role, "content": turn.content}
             for turn in data.history[-8:]
@@ -535,22 +1146,18 @@ async def chat(
     else:
         selected = [result for result in ranked if result["item"].id in selected_ids]
         if not selected:
-            selected = ranked[:3]
-        suggestions = "; ".join(
-            f"{result['item'].name} ({result['item'].price:,.0f} ₸) — {', '.join(result['reasons'][:2])}"
-            for result in selected
-        )
-        answer = (
-            f"Here are a few thoughtful matches: {suggestions}."
-            if suggestions
-            else "I couldn't find a dish matching your saved preferences. Ask the restaurant team to help."
-        )
-        if customer.allergies or extra_allergens:
-            answer += " I excluded dishes with matching or incomplete allergen information; staff must still verify cross-contact."
-        mode = "ollama"
+            answer = _fallback_chat(data.message, customer, menu, ranked, extra_allergens)
+            mode = "rules"
+        else:
+            answer = _recommendation_answer(data.message, selected)
+            if customer.allergies or extra_allergens:
+                answer += _DINING_COPY[_chat_language(data.message)]["allergy_note"]
+            mode = "ollama"
     return {
         "answer": answer,
         "mode": mode,
+        "assistant_mode": "dining",
+        "data_sources": ["Available menu", "Saved guest preferences"],
         "recommendations": [
             {
                 **serialize_menu(result["item"]),
@@ -562,12 +1169,119 @@ async def chat(
         ],
     }
 
+@app.get("/expenses")
+def get_expenses(
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "finance")
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(422, "Start date must not be after end date")
+    query = db.query(Expense).filter(Expense.is_void.is_(False)).order_by(
+        Expense.incurred_on.desc(), Expense.id.desc()
+    )
+    if start_date:
+        query = query.filter(Expense.incurred_on >= start_date)
+    if end_date:
+        query = query.filter(Expense.incurred_on <= end_date)
+    return [serialize_expense(expense) for expense in query.limit(500).all()]
+
+@app.post("/expenses", status_code=201)
+def create_expense(
+    data: ExpenseWrite,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "finance")
+    expense = Expense(**data.model_dump())
+    db.add(expense)
+    db.commit()
+    db.refresh(expense)
+    return serialize_expense(expense)
+
+@app.put("/expenses/{expense_id}")
+def update_expense(
+    expense_id: int,
+    data: ExpenseWrite,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "finance")
+    expense = db.query(Expense).filter(
+        Expense.id == expense_id, Expense.is_void.is_(False)
+    ).first()
+    if not expense:
+        raise HTTPException(404, "Expense not found")
+    for key, value in data.model_dump().items():
+        setattr(expense, key, value)
+    db.commit()
+    db.refresh(expense)
+    return serialize_expense(expense)
+
+@app.delete("/expenses/{expense_id}", status_code=204)
+def void_expense(
+    expense_id: int,
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "finance")
+    expense = db.query(Expense).filter(
+        Expense.id == expense_id, Expense.is_void.is_(False)
+    ).first()
+    if not expense:
+        raise HTTPException(404, "Expense not found")
+    expense.is_void = True
+    db.commit()
+    return Response(status_code=204)
+
+@app.get("/finance/summary")
+def finance_summary(
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    account: Account = Depends(require_staff),
+):
+    require_staff_permission(account, "finance")
+    end = end_date or date.today()
+    start = start_date or end.replace(day=1)
+    if start > end:
+        raise HTTPException(422, "Start date must not be after end date")
+    if (end - start).days > 366:
+        raise HTTPException(422, "Date range cannot exceed 367 days")
+    start_time = datetime.combine(start, time.min, tzinfo=timezone.utc)
+    end_time = datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    completed_orders = db.query(Order).filter(
+        Order.status == "Completed",
+        Order.created_at >= start_time,
+        Order.created_at < end_time,
+    ).all()
+    expenses = db.query(Expense).filter(
+        Expense.is_void.is_(False),
+        Expense.incurred_on >= start,
+        Expense.incurred_on <= end,
+    ).order_by(Expense.incurred_on.desc(), Expense.id.desc()).all()
+    revenue = round(sum(order.total for order in completed_orders), 2)
+    expense_total = round(sum(expense.amount for expense in expenses), 2)
+    return {
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "completed_orders": len(completed_orders),
+        "revenue": revenue,
+        "expenses": expense_total,
+        "profit_before_tax": round(revenue - expense_total, 2),
+        "average_completed_order": round(revenue / len(completed_orders), 2) if completed_orders else 0,
+        "expense_items": [serialize_expense(expense) for expense in expenses],
+    }
+
 @app.get("/reports/daily")
 def daily_report(
     report_date: date = Query(default_factory=date.today, alias="date"),
     db: Session = Depends(get_db),
     account: Account = Depends(require_staff),
 ):
+    require_staff_permission(account, "finance")
     start = datetime.combine(report_date, time.min).replace(tzinfo=timezone.utc)
     end = start + timedelta(days=1)
     orders = db.query(Order).filter(Order.created_at >= start, Order.created_at < end).all()

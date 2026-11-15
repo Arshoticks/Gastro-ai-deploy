@@ -2,6 +2,10 @@ const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
 const defaultApiUrl = process.env.NODE_ENV === "development" ? "http://localhost:8000" : "";
 const apiBaseUrl = (configuredApiUrl || defaultApiUrl).replace(/\/+$/, "");
 
+export function apiAssetUrl(path: string): string {
+  return /^https?:\/\//i.test(path) ? path : `${apiBaseUrl}${path}`;
+}
+
 export class ApiError extends Error {
   constructor(message: string, readonly status?: number) {
     super(message);
@@ -9,23 +13,29 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 12_000,
+): Promise<T> {
   if (!apiBaseUrl) {
     throw new ApiError("The API URL is not configured. Set NEXT_PUBLIC_API_URL and restart the frontend.");
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const headers = new Headers(init.headers);
+    const binaryBody = typeof Blob !== "undefined" && init.body instanceof Blob;
+    if (!binaryBody && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
     const response = await fetch(`${apiBaseUrl}${path}`, {
       ...init,
       signal: controller.signal,
       credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        ...init.headers,
-      },
+      headers,
     });
 
     const responseText = await response.text();

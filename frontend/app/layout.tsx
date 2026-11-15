@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Gasto — Personal dining",
-  description: "Personalized dining and restaurant operations",
+  title: "Gastro ai — Restaurant operations",
+  description: "Your restaurant operations and personal dining assistant.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
