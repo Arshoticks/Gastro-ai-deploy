@@ -1,6 +1,6 @@
-const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
-const defaultApiUrl = process.env.NODE_ENV === "development" ? "http://localhost:8000" : "";
-const apiBaseUrl = (configuredApiUrl || defaultApiUrl).replace(/\/+$/, "");
+// Keep the session first-party even when FastAPI is hosted on another domain.
+const apiBaseUrl = "/api";
+export const SESSION_EXPIRED_EVENT = "gastro:session-expired";
 
 export function apiAssetUrl(path: string): string {
   return /^https?:\/\//i.test(path) ? path : `${apiBaseUrl}${path}`;
@@ -18,10 +18,6 @@ export async function apiRequest<T>(
   init: RequestInit = {},
   timeoutMs = 12_000,
 ): Promise<T> {
-  if (!apiBaseUrl) {
-    throw new ApiError("The API URL is not configured. Set NEXT_PUBLIC_API_URL and restart the frontend.");
-  }
-
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -35,6 +31,7 @@ export async function apiRequest<T>(
       ...init,
       signal: controller.signal,
       credentials: "include",
+      cache: "no-store",
       headers,
     });
 
@@ -47,6 +44,10 @@ export async function apiRequest<T>(
     }
 
     if (!response.ok) {
+      if (response.status === 401 && !path.startsWith("/auth/")) {
+        if (typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+        throw new ApiError("Your session has expired. Please sign in again.", 401);
+      }
       const detail =
         typeof responseBody === "object" &&
         responseBody !== null &&

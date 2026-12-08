@@ -110,7 +110,7 @@ export default function ChatAssistant({
   }
 
   async function submitMessage(message: string, retry = false) {
-    if (!message || busyRef.current) return;
+    if (!message || busyRef.current || (assistantMode === "dining" && customerId === null)) return;
     busyRef.current = true;
     setError("");
     setBusy(true);
@@ -205,7 +205,7 @@ export default function ChatAssistant({
                 </p>
                 <div className="chat-quick-prompts" aria-label={t("Suggested questions")}>
                   {questions.map((question) => (
-                    <button key={question} type="button" onClick={() => setDraft(t(question))}>{t(question)}</button>
+                    <button key={question} type="button" disabled={busy || (isRestaurantMode && checkingStatus) || (assistantMode === "dining" && customerId === null)} onClick={() => void submitMessage(t(question))}>{t(question)}</button>
                   ))}
                 </div>
               </>

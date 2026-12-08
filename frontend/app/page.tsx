@@ -1,10 +1,11 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import MenuCatalog from "./components/MenuCatalog";
 import ChatAssistant from "./components/ChatAssistant";
 import { FinanceModule, InventoryModule, SettingsModule, StaffModule } from "./components/RestaurantModules";
-import { apiAssetUrl, apiRequest } from "./lib/api";
+import { apiAssetUrl, apiRequest, SESSION_EXPIRED_EVENT } from "./lib/api";
 import { Language, useLanguage } from "./lib/i18n";
 import "./chat.css";
 import "./recommendation-ui.css";
@@ -100,46 +101,58 @@ export default function Home() {
       .finally(() => setAuthLoading(false));
   }, [t]);
 
+  const loadVersion = useRef(0);
+  useEffect(() => {
+    const requestVersion = loadVersion;
+    if (new URLSearchParams(window.location.search).get("next") === "menu") setTab("Menu & matches");
+    const expire = () => {
+      loadVersion.current++;
+      setAccount(null); setCustomer(null); setCustomers([]); setOrders([]); setReport(null); setRecommended([]);
+      setAuthError(t("Your session has expired. Please sign in again."));
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, expire);
+    return () => { requestVersion.current++; window.removeEventListener(SESSION_EXPIRED_EVENT, expire); };
+  }, [t]);
+
   const loadAll = useCallback(async () => {
     if (!account) return;
     setLoading(true); setError("");
     setLoadFailed(false);
+    const version = ++loadVersion.current;
+    const failures: string[] = [];
+    const read = async <T,>(request: Promise<T>, fallback: T): Promise<T> => {
+      try { return await request; }
+      catch (e) { failures.push(t(e instanceof Error ? e.message : "Could not connect to the API.")); return fallback; }
+    };
     const healthCheck = apiRequest<{status:string}>("/health")
-      .then(() => setApiAvailable(true))
-      .catch(() => setApiAvailable(false));
-    try {
-      const [m,cs,staffMenu] = await Promise.all([
-        apiRequest<MenuItem[]>("/menu"),
-        hasPermission(account,"customers") ? apiRequest<Customer[]>("/customers") : Promise.resolve([]),
-        hasPermission(account,"menu") ? apiRequest<MenuItem[]>("/menu/manage") : Promise.resolve([]),
-      ]);
-      const activeCustomerId = account.role === "guest"
-        ? account.customer_id
-        : selectedCustomerId && cs.some((item) => item.id === selectedCustomerId)
-          ? selectedCustomerId
-          : cs[0]?.id ?? null;
-      if (account.role === "staff") setSelectedCustomerId(activeCustomerId);
-      const [c,recs,o,r] = await Promise.all([
-        activeCustomerId ? apiRequest<Customer>(`/customers/${activeCustomerId}`) : Promise.resolve(null),
-        activeCustomerId ? apiRequest<{items:MenuItem[]}>(`/menu/recommendations?customer_id=${activeCustomerId}`) : Promise.resolve({items:[]}),
-        hasPermission(account,"orders") ? apiRequest<Order[]>("/orders") : Promise.resolve([]),
-        hasPermission(account,"finance") ? apiRequest<Report>(`/reports/daily?date=${date}`) : Promise.resolve(null),
-      ]);
-      setMenu(m); setManagedMenu(staffMenu); setCustomer(c); setCustomers(cs); setOrders(o); setReport(r); setRecommended(recs.items);
-      if (c) {
-        setDraftName(c.name); setDraftAllergies(c.allergies); setDraftDiet(c.diet); setDraftStatus(c.status); setDraftNotes(c.notes);
-        setDraftCuisines(c.cuisine_preferences.join(", ")); setDraftFavorites(c.favorite_dishes.join(", "));
-        setDraftDislikes(c.disliked_ingredients.join(", ")); setDraftBudgetMin(c.budget_min == null ? "" : String(c.budget_min));
-        setDraftBudgetMax(c.budget_max == null ? "" : String(c.budget_max)); setDraftSpice(c.spice_level);
-      }
-    } catch (e) {
-      setLoadFailed(true);
-      setError(t(e instanceof Error ? e.message : "Could not connect to the API."));
+      .then(() => { if (version === loadVersion.current) setApiAvailable(true); })
+      .catch(() => { if (version === loadVersion.current) setApiAvailable(false); });
+    const [m,cs,staffMenu] = await Promise.all([
+      read(apiRequest<MenuItem[]>("/menu"), []),
+      hasPermission(account,"customers") ? read(apiRequest<Customer[]>("/customers"), []) : Promise.resolve([]),
+      hasPermission(account,"menu") ? read(apiRequest<MenuItem[]>("/menu/manage"), []) : Promise.resolve([]),
+    ]);
+    if (version !== loadVersion.current) return;
+    setMenu(m); setManagedMenu(staffMenu); setCustomers(cs);
+    const activeCustomerId = account.role === "guest" ? account.customer_id
+      : selectedCustomerId && cs.some(item => item.id === selectedCustomerId) ? selectedCustomerId : cs[0]?.id ?? null;
+    if (account.role === "staff") setSelectedCustomerId(activeCustomerId);
+    const [c,recs,o,r] = await Promise.all([
+      activeCustomerId ? read(apiRequest<Customer | null>(`/customers/${activeCustomerId}`), null) : Promise.resolve(null),
+      activeCustomerId ? read(apiRequest<{items:MenuItem[]}>(`/menu/recommendations?customer_id=${activeCustomerId}`), {items:[]}) : Promise.resolve({items:[]}),
+      hasPermission(account,"orders") ? read(apiRequest<Order[]>("/orders"), []) : Promise.resolve([]),
+      hasPermission(account,"finance") ? read(apiRequest<Report | null>(`/reports/daily?date=${date}`), null) : Promise.resolve(null),
+    ]);
+    await healthCheck;
+    if (version !== loadVersion.current) return;
+    setCustomer(c); setOrders(o); setReport(r); setRecommended(recs.items);
+    if (c) {
+      setDraftName(c.name); setDraftAllergies(c.allergies); setDraftDiet(c.diet); setDraftStatus(c.status); setDraftNotes(c.notes);
+      setDraftCuisines(c.cuisine_preferences.join(", ")); setDraftFavorites(c.favorite_dishes.join(", "));
+      setDraftDislikes(c.disliked_ingredients.join(", ")); setDraftBudgetMin(c.budget_min == null ? "" : String(c.budget_min));
+      setDraftBudgetMax(c.budget_max == null ? "" : String(c.budget_max)); setDraftSpice(c.spice_level);
     }
-    finally {
-      await healthCheck;
-      setLoading(false);
-    }
+    setLoadFailed(failures.length > 0); setError(Array.from(new Set(failures)).join(" ")); setLoading(false);
   }, [account, date, selectedCustomerId, t]);
   useEffect(() => { if (account) void loadAll(); }, [account, loadAll]);
   const filteredMenu = useMemo(() => menu.filter(item => `${item.name} ${item.category} ${item.ingredients.join(" ")}`.toLowerCase().includes(search.toLowerCase())), [menu,search]);
@@ -272,6 +285,7 @@ export default function Home() {
   async function signOut() {
     try {
       await apiRequest<void>("/auth/logout", {method:"POST"});
+      loadVersion.current++;
       setAccount(null); setCustomer(null); setCustomers([]); setOrders([]); setReport(null);
       setTab("Overview");
     } catch (requestError) {
@@ -294,6 +308,7 @@ export default function Home() {
             <button type="button" className="theme-toggle" onClick={() => setTheme((value) => value === "light" ? "dark" : "light")}>{theme === "light" ? "☾" : "☀"}</button>
           </div>
         </div>
+        <a className="text-button" href="/menu">{t("Browse menu without signing in")} →</a>
         <form onSubmit={submitAuth}>
           <span className="eyebrow">{authMode === "register" ? t("GUEST ACCOUNT") : t("WELCOME BACK")}</span>
           <h1>{authMode === "register" ? t("Make it personal.") : t("Good to see you.")}</h1>
@@ -362,7 +377,7 @@ export default function Home() {
             <Profile name={draftName} setName={setDraftName} allergies={draftAllergies} setAllergies={setDraftAllergies} diet={draftDiet} setDiet={setDraftDiet} status={draftStatus} setStatus={setDraftStatus} notes={draftNotes} setNotes={setDraftNotes} save={savePreferences} saved={saved} saving={saving} isStaff={account.role==="staff"}/>
             <TastePreferences cuisines={draftCuisines} setCuisines={setDraftCuisines} favorites={draftFavorites} setFavorites={setDraftFavorites} dislikes={draftDislikes} setDislikes={setDraftDislikes} budgetMin={draftBudgetMin} setBudgetMin={setDraftBudgetMin} budgetMax={draftBudgetMax} setBudgetMax={setDraftBudgetMax} spice={draftSpice} setSpice={setDraftSpice} save={savePreferences} saved={saved} saving={saving}/>
           </>}
-          {(tab==="My profile" || tab==="Guest profile") && !customer && <p className="empty-cell">{t("Select a guest in the customer directory first.")}</p>}
+          {(tab==="My profile" || tab==="Guest profile") && !customer && <p className="empty-cell">{t(account.role === "guest" ? "Your profile could not be loaded. Please retry." : "Select a guest in the customer directory first.")} <button type="button" className="text-button" onClick={()=>void loadAll()}>{t("Retry")}</button></p>}
           {tab==="Operations" && account.role==="staff" && (hasPermission(account,"orders")||hasPermission(account,"finance")) && <>
             <Operations report={report} orders={orders} canViewFinance={hasPermission(account,"finance")} date={date} setDate={setDate} updateOrderStatus={updateOrderStatus} statusBusy={statusBusy}/>
             <RatingsPanel orders={orders} rateOrder={rateOrder} ratingBusy={ratingBusy}/>
@@ -410,8 +425,7 @@ function DishCard({item,action,busy}:{item:MenuItem;action:()=>void;busy:boolean
 function MenuView({items,recommended,search,setSearch,placeOrder,orderBusy,hasMenu,isStaff,canManageRecipes,managedItems,saveMenuItem,archiveMenuItem,uploadMenuImage,removeMenuImage,menuBusy}:{items:MenuItem[];recommended:MenuItem[];search:string;setSearch:(s:string)=>void;placeOrder:(i:MenuItem)=>void;orderBusy:number|null;hasMenu:boolean;isStaff:boolean;canManageRecipes:boolean;managedItems:MenuItem[];saveMenuItem:(id:number|null,item:MenuItemPayload)=>Promise<boolean>;archiveMenuItem:(id:number)=>void;uploadMenuImage:(id:number,file:File)=>void;removeMenuImage:(id:number)=>void;menuBusy:boolean}) {
   const { t } = useLanguage();
   if (isStaff) return <MenuManagement items={managedItems} search={search} setSearch={setSearch} canManageRecipes={canManageRecipes} saveMenuItem={saveMenuItem} archiveMenuItem={archiveMenuItem} uploadMenuImage={uploadMenuImage} removeMenuImage={removeMenuImage} busy={menuBusy}/>;
-  const safeIds = new Set(recommended.map(i=>i.id));
-  return <><PageHeading eyebrow={t("THE MENU")} title={t("Good food, with context.")} desc={t("Know what's in every dish. Matches are based on the preferences saved in your profile.")}/><div className="menu-tools"><label className="search-box"><span>⌕</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={t("Search dishes or ingredients")}/></label><span className="results-count">{items.length} {t("dishes")}</span></div><div className="notice"><span>ⓘ</span><div><b>{t("Allergy-aware matching is a guide, not a guarantee.")}</b><p>{t("Ingredient lists may not reflect cross-contact. Please confirm with restaurant staff before ordering.")}</p></div></div><div className="dish-grid menu-grid">{items.length?items.map(item=><div className="dish-wrap" key={item.id}><DishCard item={item} action={()=>placeOrder(item)} busy={orderBusy===item.id}/><div className={`match-strip ${safeIds.has(item.id)?"match-ok":"match-warn"}`}>{safeIds.has(item.id)?t("✓ Matches saved profile"):t("! Check your profile before ordering")}</div><div className="ingredients"><b>{t("Ingredients")}</b><p>{item.ingredients.map(ingredient=>t(ingredient)).join(" · ")}</p>{item.allergens.length>0&&<p className="allergen-line">{t("Declared allergens:")} {item.allergens.map(allergen=>t(allergen)).join(", ")}</p>}</div></div>):<p className="empty-cell">{t(hasMenu?"No dishes match your search.":"No dishes are currently available.")}</p>}</div></>;
+  return <MenuCatalog items={items} signedIn recommendedIds={recommended.map(item=>item.id)}/>;
 }
 type MenuDraft = {name:string;category:string;description:string;ingredients:string;allergens:string;diet_tags:string;price:string;available:boolean;cuisine:string;spice_level:string;allergen_info_complete:boolean};
 const emptyMenuDraft:MenuDraft={name:"",category:"",description:"",ingredients:"",allergens:"",diet_tags:"",price:"",available:true,cuisine:"",spice_level:"0",allergen_info_complete:false};
