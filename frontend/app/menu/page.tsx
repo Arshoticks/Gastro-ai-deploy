@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import MenuCatalog from "../components/MenuCatalog";
 import { apiRequest } from "../lib/api";
-import { MenuDish } from "../lib/menu";
+import { demoMenu, MenuDish } from "../lib/menu";
 import { useLanguage } from "../lib/i18n";
 
 export default function PublicMenu() {
@@ -21,7 +21,6 @@ export default function PublicMenu() {
     <header style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:16,flexWrap:"wrap",marginBottom:20}}><b>Gastro ai</b>
       <div className="segmented small-segmented">{(["ru","en","kk"] as const).map(lang=><button key={lang} className={language===lang?"active":""} onClick={()=>setLanguage(lang)}>{lang.toUpperCase()}</button>)}</div>
       <a href="/?next=menu">{t("Sign in")}</a></header>
-    {loading ? <p role="status">{t("Loading your workspace…")}</p> : error ? <div role="alert"><p>{t(error)}</p><button type="button" className="button outline" onClick={()=>void load()}>{t("Retry")}</button></div> : <MenuCatalog items={items}/>}
-    <p><a href="/menu/demo">{t("Preview 12 sample dishes")}</a></p>
+    {loading ? <p role="status">{t("Loading your workspace…")}</p> : error ? <div role="alert"><p>{t(error)}</p><button type="button" className="button outline" onClick={()=>void load()}>{t("Retry")}</button></div> : <MenuCatalog items={items.length ? items : demoMenu} demo={items.length === 0}/>}
   </main>;
 }

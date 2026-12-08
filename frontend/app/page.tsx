@@ -6,6 +6,7 @@ import MenuCatalog from "./components/MenuCatalog";
 import ChatAssistant from "./components/ChatAssistant";
 import { FinanceModule, InventoryModule, SettingsModule, StaffModule } from "./components/RestaurantModules";
 import { apiAssetUrl, apiRequest, SESSION_EXPIRED_EVENT } from "./lib/api";
+import { demoMenu } from "./lib/menu";
 import { Language, useLanguage } from "./lib/i18n";
 import "./chat.css";
 import "./recommendation-ui.css";
@@ -425,7 +426,7 @@ function DishCard({item,action,busy}:{item:MenuItem;action:()=>void;busy:boolean
 function MenuView({items,recommended,search,setSearch,placeOrder,orderBusy,hasMenu,isStaff,canManageRecipes,managedItems,saveMenuItem,archiveMenuItem,uploadMenuImage,removeMenuImage,menuBusy}:{items:MenuItem[];recommended:MenuItem[];search:string;setSearch:(s:string)=>void;placeOrder:(i:MenuItem)=>void;orderBusy:number|null;hasMenu:boolean;isStaff:boolean;canManageRecipes:boolean;managedItems:MenuItem[];saveMenuItem:(id:number|null,item:MenuItemPayload)=>Promise<boolean>;archiveMenuItem:(id:number)=>void;uploadMenuImage:(id:number,file:File)=>void;removeMenuImage:(id:number)=>void;menuBusy:boolean}) {
   const { t } = useLanguage();
   if (isStaff) return <MenuManagement items={managedItems} search={search} setSearch={setSearch} canManageRecipes={canManageRecipes} saveMenuItem={saveMenuItem} archiveMenuItem={archiveMenuItem} uploadMenuImage={uploadMenuImage} removeMenuImage={removeMenuImage} busy={menuBusy}/>;
-  return <MenuCatalog items={items} signedIn recommendedIds={recommended.map(item=>item.id)}/>;
+  return <MenuCatalog items={items.length ? items : demoMenu} signedIn={items.length > 0} demo={items.length === 0} recommendedIds={recommended.map(item=>item.id)}/>;
 }
 type MenuDraft = {name:string;category:string;description:string;ingredients:string;allergens:string;diet_tags:string;price:string;available:boolean;cuisine:string;spice_level:string;allergen_info_complete:boolean};
 const emptyMenuDraft:MenuDraft={name:"",category:"",description:"",ingredients:"",allergens:"",diet_tags:"",price:"",available:true,cuisine:"",spice_level:"0",allergen_info_complete:false};
