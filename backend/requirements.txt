@@ -7,3 +7,4 @@ python-dotenv==1.1.0
 PyJWT==2.10.1
 pwdlib[argon2]==0.2.1
 tzdata==2026.6
+psycopg2-binary
