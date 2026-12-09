@@ -806,6 +806,14 @@ def menu_compatibility(
     return {str(item.id): assess_compatibility(customer, item)
             for item in db.query(MenuItem).filter(MenuItem.available == 1).all()}
 
+
+@app.get("/menu/{item_id}")
+def get_menu_item(item_id: int, db: Session = Depends(get_db)):
+    item = db.query(MenuItem).filter(MenuItem.id == item_id, MenuItem.available == 1).first()
+    if item is None:
+        raise HTTPException(404, "Menu item not found")
+    return serialize_menu(item)
+
 @app.get("/customers")
 def get_customers(db: Session = Depends(get_db), account: Account = Depends(require_staff)):
     require_staff_permission(account, "customers")

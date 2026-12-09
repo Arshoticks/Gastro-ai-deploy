@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiAssetUrl, apiRequest, ApiError } from "../lib/api";
 import { useLanguage } from "../lib/i18n";
 import { MenuDish } from "../lib/menu";
@@ -26,6 +26,13 @@ export default function MenuCatalog({ items, signedIn = false, demo = false, rec
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
   const [cart, setCart] = useState<Record<number, number>>({});
+  const [cartLoaded, setCartLoaded] = useState(false);
+  useEffect(() => {
+    if (demo) return;
+    try { setCart(JSON.parse(localStorage.getItem("gastro-cart") || "{}")); } catch { setCart({}); }
+    setCartLoaded(true);
+  }, [demo]);
+  useEffect(() => { if (cartLoaded && !demo) localStorage.setItem("gastro-cart", JSON.stringify(cart)); }, [cart, cartLoaded, demo]);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState("");
@@ -81,6 +88,7 @@ export default function MenuCatalog({ items, signedIn = false, demo = false, rec
           {item.allergens.length > 0 && <p>{t("Declared allergens:")} {item.allergens.map(value => t(value)).join(", ")}</p>}
           <p>{t("Calories")}: {item.calories == null ? t("Unavailable") : `${item.calories} kcal`} · {t("Spice level")}: {item.spice_level == null ? t("Unavailable") : `${item.spice_level}/5`}</p>
           <small>{t(item.allergen_info_complete ? "Allergen details on file · confirm with staff" : "Allergen details not confirmed")}</small></details>
+        {item.id > 0 && <a className={styles.detailLink} href={`/menu/${item.id}`}>{t("Open full dish details")} →</a>}
       </div></article>; })}</div>
     {filtered.length === 0 && <p className={styles.notice}>{t(available.length ? "No dishes match your search." : "No dishes are currently available.")}</p>}
     <section className={styles.cart} aria-label={t("Your selection")}><h2>{t("Your selection")}</h2>
