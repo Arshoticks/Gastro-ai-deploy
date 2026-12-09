@@ -19,13 +19,14 @@ function DishPhoto({ item }: { item: MenuDish }) {
   </div>;
 }
 
-export type Compatibility = { status: "match" | "check" | "unknown"; reasons: string[]; information_complete: boolean; allergen_conflicts?: string[] };
+export type Compatibility = { status: "match" | "check" | "unknown"; reasons: string[]; information_complete: boolean; allergen_conflicts?: string[]; allergen_matches?: Array<{allergen:string;ingredients:string[]}> };
 export default function MenuCatalog({ items, signedIn = false, demo = false, recommendedIds = [], compatibility = {}, profile = null }: {
   items: MenuDish[]; signedIn?: boolean; demo?: boolean; recommendedIds?: number[]; compatibility?: Record<string, Compatibility>; profile?: DemoProfile | null;
 }) {
   const { t, language } = useLanguage();
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
+  const [profileFilter, setProfileFilter] = useState<"all" | "match" | "review">("all");
   const [cart, setCart] = useState<Record<number, number>>({});
   const [cartLoaded, setCartLoaded] = useState(false);
   useEffect(() => {
@@ -42,8 +43,19 @@ export default function MenuCatalog({ items, signedIn = false, demo = false, rec
   const available = useMemo(() => items.filter(item => item.available), [items]);
   const categories = Array.from(new Set(available.map(item => item.category)));
   const activeCategory = categories.includes(category) ? category : "";
+  const assessmentFor = (item:MenuDish):Compatibility => compatibility[String(item.id)] ?? (demo ? assessDemoDish(profile,item) : {status:"unknown",reasons:["Information unavailable — ask restaurant staff"],information_complete:false});
+  const matchingCount = profile ? available.filter(item => assessmentFor(item).status === "match").length : 0;
+  const reviewCount = profile ? available.length - matchingCount : 0;
   const filtered = available.filter(item => (!activeCategory || item.category === activeCategory)
-    && `${item.name} ${item.description} ${item.ingredients.join(" ")}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    && `${item.name} ${item.description} ${item.ingredients.join(" ")}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+    && (profileFilter === "all" || (profileFilter === "match" ? assessmentFor(item).status === "match" : assessmentFor(item).status !== "match")));
+  function explainReason(reason:string):string {
+    if (reason.startsWith("Contains or declares ")) return t("Contains a saved allergen: {allergen}",{allergen:t(reason.slice(21))});
+    if (reason.startsWith("Contains an ingredient you avoid: ")) return t("Contains an ingredient you avoid: {ingredient}",{ingredient:reason.slice(34)});
+    if (reason.startsWith("Above your budget of ")) return t("Above your budget of {amount} ₸",{amount:reason.slice(21)});
+    if (reason.endsWith(" diet is not confirmed for this dish")) return t("Dietary preference is not confirmed for this dish");
+    return t(reason);
+  }
   const selected = available.filter(item => cart[item.id] > 0);
   const total = selected.reduce((sum, item) => sum + item.price * cart[item.id], 0);
   const money = (value: number) => `${new Intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(value)} ₸`;
@@ -72,6 +84,14 @@ export default function MenuCatalog({ items, signedIn = false, demo = false, rec
     <div className={styles.heading}><span className={styles.eyebrow}>{t("THE MENU")}</span>
       <h1>{t("What will you try today?")}</h1><p>{t("Favorite dishes and new flavors, at your own pace.")}</p></div>
     {demo && <p className={styles.notice} role="status">{t("Demo menu · ingredients come from linked published recipes. The restaurant has not confirmed these dishes or prices. Ordering is disabled.")}</p>}
+    {profile ? <div className={styles.profileBar}>
+      <div><span className={styles.eyebrow}>{t("YOUR SAVED PROFILE")}</span><strong>{profile.allergies.length ? `${t("Allergies")}: ${profile.allergies.map(value=>t(value)).join(", ")}` : t("No allergies added")}</strong><small>{t("Recommendations compare the listed ingredients, diet, spice level and budget.")}</small></div>
+      <div className={styles.profileFilters} role="group" aria-label={t("Filter by profile match")}>
+        <button type="button" aria-pressed={profileFilter === "all"} onClick={()=>setProfileFilter("all")}>{t("All dishes")} · {available.length}</button>
+        <button type="button" aria-pressed={profileFilter === "match"} onClick={()=>setProfileFilter("match")}>{t("Matches saved profile")} · {matchingCount}</button>
+        <button type="button" aria-pressed={profileFilter === "review"} onClick={()=>setProfileFilter("review")}>{t("Needs review")} · {reviewCount}</button>
+      </div>
+    </div> : <div className={styles.profileBar}><div><span className={styles.eyebrow}>{t("PERSONALIZED MENU")}</span><strong>{t("Save your profile to see personal matches")}</strong></div><a href="/?next=menu">{t("Open profile")} →</a></div>}
     <div className={styles.tools}>
       <div className={styles.categories} role="group" aria-label={t("Menu")}>
         {["", ...categories].map(value => <button type="button" key={value} aria-pressed={activeCategory === value} onClick={() => setCategory(value)}>{value ? t(value) : t("All dishes")}</button>)}
@@ -79,10 +99,10 @@ export default function MenuCatalog({ items, signedIn = false, demo = false, rec
       <label className={styles.search}><span>{t("Search dishes or ingredients")}</span><input type="search" value={query} onChange={event => setQuery(event.target.value)}/></label>
     </div>
     <p className={styles.count} aria-live="polite">{filtered.length} {t("dishes")}</p>
-    <div className={styles.grid}>{filtered.map(item => { const assessment = compatibility[String(item.id)] ?? (demo ? assessDemoDish(profile,item) : {status:"unknown" as const,reasons:["Information unavailable — ask restaurant staff"],information_complete:false}); return <article className={styles.dish} key={item.id}>
+    <div className={styles.grid}>{filtered.map(item => { const assessment = assessmentFor(item); return <article className={styles.dish} key={item.id}>
       <DishPhoto key={`${item.id}:${item.image_url}`} item={item}/>
       <div className={styles.info}><h2>{item.name}</h2>{item.description && <p>{item.description}</p>}
-        <details className={`${styles.compatibility} ${styles[assessment.status]}`} open={assessment.status === "check"}><summary>{t(assessment.status === "match" ? demo ? "Matches saved profile" : "Matches with your profile" : assessment.status === "check" ? "Check your profile before ordering" : demo ? "Save your profile to check this dish" : "Information unavailable — ask restaurant staff")}</summary><ul>{assessment.allergen_conflicts?.map((allergen,index)=><li key={`allergen-${index}`}>{t("Published recipe contains {allergen}. Avoid until restaurant staff confirms the ingredients.",{allergen:t(allergen)})}</li>)}{assessment.reasons.map((reason,index) => <li key={index}>{t(reason)}</li>)}</ul>{assessment.status === "match" && <small>{t("Confirm ingredients and cross-contact with restaurant staff.")}</small>}</details>
+        <details className={`${styles.compatibility} ${styles[assessment.status]}`} open={assessment.status === "check"}><summary>{t(assessment.status === "match" ? demo ? "Matches saved profile" : "Matches with your profile" : assessment.status === "check" ? "Check your profile before ordering" : demo ? "Save your profile to check this dish" : "Information unavailable — ask restaurant staff")}</summary><ul>{assessment.allergen_matches?.map((match,index)=><li key={`allergen-${index}`}><b>{t("Contains a saved allergen: {allergen}",{allergen:t(match.allergen)})}</b>{match.ingredients.length ? ` — ${match.ingredients.map(value=>t(value)).join(", ")}` : ` — ${t("Declared in allergen list")}`}</li>)}{assessment.reasons.filter(reason=>!reason.startsWith("Contains or declares ") || !assessment.allergen_matches?.length).map((reason,index) => <li key={index}>{explainReason(reason)}</li>)}</ul>{assessment.status === "match" && <small>{t("Confirm ingredients and cross-contact with restaurant staff.")}</small>}</details>
         {recommendedIds.includes(item.id) && assessment.status === "match" && <small>{t("Recommended for your saved preferences")}</small>}
         <div className={styles.price}><strong>{money(item.price)}</strong><button type="button" disabled={busy} onClick={() => adjust(item.id, 1)} aria-label={`${t("Add")}: ${item.name}`}>{t("Add")} +</button></div>
         <details><summary>{t("Dish details")}</summary><p>{item.description || t("Description unavailable")}</p><p><b>{t("Ingredients")}:</b> {item.ingredients.length ? item.ingredients.map(value => t(value)).join(" · ") : t("Information unavailable — ask restaurant staff")}</p>

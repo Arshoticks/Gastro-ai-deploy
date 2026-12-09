@@ -13,12 +13,13 @@ export type DemoAssessment = {
   reasons: string[];
   allergen_conflicts: string[];
   information_complete: false;
+  allergen_matches: Array<{allergen:string;ingredients:string[]}>;
 };
 
 const allergyGroups: Record<string, string[]> = {
   peanut: ["peanut", "peanuts", "арахис"],
-  "tree nuts": ["tree nuts", "nuts", "орехи", "орех"],
-  milk: ["milk", "lactose", "dairy", "молоко", "лактоза", "молочные продукты"],
+  "tree nuts": ["tree nuts", "nuts", "орехи", "орех", "кешью", "миндаль", "фундук"],
+  milk: ["milk", "lactose", "dairy", "cream", "butter", "cheese", "молоко", "молока", "лактоза", "молочные продукты", "сливки", "сливоч", "сыр", "пармезан", "моцарелла", "чеддер", "крем-фреш"],
   wheat: ["wheat", "gluten", "глютен", "пшеница"],
   egg: ["egg", "eggs", "яйцо", "яйца"],
   fish: ["fish", "рыба"],
@@ -38,18 +39,24 @@ function canonicalAllergy(value: string): string | null {
 export function assessDemoDish(profile: DemoProfile | null, dish: MenuDish): DemoAssessment {
   const unknown: DemoAssessment = {
     status: "unknown", reasons: ["Published ingredients are not verified by the restaurant."],
-    allergen_conflicts: [], information_complete: false,
+    allergen_conflicts: [], allergen_matches: [], information_complete: false,
   };
   if (!profile) return unknown;
 
   const declared = new Set(dish.allergens.map(value => value.toLocaleLowerCase()));
   const ingredients = dish.ingredients.join(" ").toLocaleLowerCase();
   const conflicts: string[] = [];
+  const allergenMatches: DemoAssessment["allergen_matches"] = [];
   for (const allergy of profile.allergies) {
     const canonical = canonicalAllergy(allergy);
     const matches = canonical ? declared.has(canonical)
       : ingredients.includes(allergy.trim().toLocaleLowerCase()) || declared.has(allergy.trim().toLocaleLowerCase());
-    if (matches) conflicts.push(canonical ?? allergy);
+    if (matches) {
+      conflicts.push(canonical ?? allergy);
+      const needles = canonical ? allergyGroups[canonical] : [allergy.trim().toLocaleLowerCase()];
+      const matchingIngredients = dish.ingredients.filter(ingredient => needles.some(needle => ingredient.toLocaleLowerCase().includes(needle)));
+      allergenMatches.push({allergen:canonical ?? allergy,ingredients:matchingIngredients});
+    }
   }
 
   const reasons: string[] = [];
@@ -64,12 +71,12 @@ export function assessDemoDish(profile: DemoProfile | null, dish: MenuDish): Dem
   if (profile.budget_max !== null && dish.price > profile.budget_max) reasons.push("Dish exceeds your budget.");
   if ((dish.spice_level ?? 0) > profile.spice_level) reasons.push("Dish is spicier than your preferred level.");
   if (conflicts.length || reasons.length) return {
-    status: "check", reasons, allergen_conflicts: conflicts, information_complete: false,
+    status: "check", reasons, allergen_conflicts: conflicts, allergen_matches: allergenMatches, information_complete: false,
   };
   return {
     status: "match",
     reasons: ["Matches saved profile based on the published recipe; restaurant preparation is not verified."],
-    allergen_conflicts: [],
+    allergen_conflicts: [], allergen_matches: [],
     information_complete: false,
   };
 }

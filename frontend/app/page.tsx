@@ -439,7 +439,7 @@ function Overview({customer,report,menu,recommended,setTab,placeOrder,orderBusy,
 function DishCard({item,action,busy}:{item:MenuItem;action:()=>void;busy:boolean}) {
   const { t } = useLanguage();
   const image = item.image_url ? apiAssetUrl(item.image_url) : DISH_IMAGES[(item.id - 1) % DISH_IMAGES.length];
-  return <article className="dish-card"><div className="dish-visual"><Image src={image} alt={item.name} className="dish-image" fill sizes="(max-width: 700px) 100vw, (max-width: 1200px) 50vw, 33vw" /><span className="dish-category">{item.category}</span></div><div className="dish-info"><div className="dish-title-row"><h3>{item.name}</h3><b>{money(item.price)}</b></div><p>{item.description}</p>{item.match_reasons?.[0]&&<p className="match-reason">{t(item.match_reasons[0])}</p>}<div className="tag-row">{item.diet_tags.slice(0,2).map(tag=><span key={tag} className="tag">{t(tag)}</span>)}</div><small className={`allergen-note ${item.allergen_info_complete?"":"allergen-unknown"}`}>{item.allergen_info_complete?t("Allergen details on file · confirm with staff"):t("Allergen details not confirmed")}</small><button className="dish-action" onClick={action} disabled={busy}>{busy?t("Recording…"):t("Record order")} <span>↗</span></button></div></article>;
+  return <article className="dish-card"><div className="dish-visual"><Image src={image} alt={item.name} className="dish-image" fill sizes="(max-width: 700px) 100vw, (max-width: 1200px) 50vw, 33vw" /><span className="dish-category">{item.category}</span></div><div className="dish-info"><div className="dish-title-row"><h3>{item.name}</h3><b>{money(item.price)}</b></div><p>{item.description}</p><small className="overview-match-badge">✓ {t("Matches saved profile")}</small>{item.match_reasons?.[0]&&<p className="match-reason">{t(item.match_reasons[0])}</p>}<div className="tag-row">{item.diet_tags.slice(0,2).map(tag=><span key={tag} className="tag">{t(tag)}</span>)}</div><small className={`allergen-note ${item.allergen_info_complete?"":"allergen-unknown"}`}>{item.allergen_info_complete?t("Allergen details on file · confirm with staff"):t("Allergen details not confirmed")}</small><button className="dish-action" onClick={action} disabled={busy}>{busy?t("Recording…"):t("Record order")} <span>↗</span></button></div></article>;
 }
 function MenuView({items,recommended,compatibility,customer,search,setSearch,placeOrder,orderBusy,hasMenu,isStaff,canManageRecipes,managedItems,saveMenuItem,archiveMenuItem,uploadMenuImage,removeMenuImage,menuBusy}:{items:MenuItem[];recommended:MenuItem[];compatibility:Record<string,Compatibility>;customer:Customer|null;search:string;setSearch:(s:string)=>void;placeOrder:(i:MenuItem)=>void;orderBusy:number|null;hasMenu:boolean;isStaff:boolean;canManageRecipes:boolean;managedItems:MenuItem[];saveMenuItem:(id:number|null,item:MenuItemPayload)=>Promise<boolean>;archiveMenuItem:(id:number)=>void;uploadMenuImage:(id:number,file:File)=>void;removeMenuImage:(id:number)=>void;menuBusy:boolean}) {
   const { t } = useLanguage();
@@ -459,7 +459,7 @@ function MenuManagement({items,search,setSearch,canManageRecipes,saveMenuItem,ar
     `${item.name} ${item.category} ${item.ingredients.join(" ")}`.toLowerCase().includes(search.toLowerCase())
   );
   function setField<K extends keyof MenuDraft>(key:K,value:MenuDraft[K]) {
-    setDraft(current=>({...current,[key]:value}));
+    setDraft(current=>({...current,[key]:value,...(key==="ingredients" && typeof value==="string" && !value.trim()?{allergen_info_complete:false}:{})}));
   }
   function editItem(item:MenuItem) {
     setEditingId(item.id);
@@ -504,7 +504,8 @@ function MenuManagement({items,search,setSearch,canManageRecipes,saveMenuItem,ar
         <label className="field-label">{t("Declared allergens")} <small>{t("Separate items with commas")}</small><input value={draft.allergens} onChange={event=>setField("allergens",event.target.value)} placeholder={t("milk, wheat")}/></label>
         <label className="field-label">{t("Diet tags")} <small>{t("Separate items with commas")}</small><input value={draft.diet_tags} onChange={event=>setField("diet_tags",event.target.value)} placeholder={t("vegetarian, gluten-free")}/></label>
         <label className="menu-check"><input type="checkbox" checked={draft.available} onChange={event=>setField("available",event.target.checked)}/> {t("Available to order")}</label>
-        <label className="menu-check"><input type="checkbox" checked={draft.allergen_info_complete} onChange={event=>setField("allergen_info_complete",event.target.checked)}/> {t("Allergen data has been reviewed")}</label>
+        <div className="menu-review-preview"><b>{t("Ingredient review")}</b><p>{draft.ingredients.trim() || t("Add ingredients before confirming the composition")}</p><small>{t("Declared allergens")}: {draft.allergens.trim() || t("None declared — confirm with staff")}</small></div>
+        <label className="menu-check"><input type="checkbox" checked={draft.allergen_info_complete} disabled={!draft.ingredients.trim()} onChange={event=>setField("allergen_info_complete",event.target.checked)}/> {t("Composition confirmed by restaurant")}</label>
         <p className="menu-safety-note">{t("Only mark allergen data reviewed after checking the restaurant’s ingredient records. This does not verify cross-contact.")}</p>
         <button className="button dark" type="submit" disabled={busy}>{busy?t("Saving…"):editingId===null?t("Add dish"):t("Save changes")} <span>→</span></button>
       </form>

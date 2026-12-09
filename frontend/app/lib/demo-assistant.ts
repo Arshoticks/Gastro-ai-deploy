@@ -1,7 +1,7 @@
 import { assessDemoDish, DemoProfile } from "./demo-compatibility";
 import { demoMenu } from "./menu";
 
-type DemoReply = { answer: string; recommendations: Array<{id:number;name:string;price:number;match_reasons:string[]}> };
+type DemoReply = { answer: string; recommendations: Array<{id:number;name:string;price:number;match_reasons:string[];image_url?:string|null}> };
 
 const diningTerms = /меню|блюд|рецепт|состав|ингредиент|аллерг|молок|лактоз|орех|цена|стоим|бюджет|поесть|посовет|рекоменд|menu|dish|recipe|ingredient|allerg|milk|nut|price|budget|recommend|eat/i;
 
@@ -48,6 +48,6 @@ export function answerDemoQuestion(message: string, profile: DemoProfile | null,
     answer: russian
       ? `По опубликованным рецептам вашему профилю ближе: ${matches.map(dish=>dish.name).join(", ")}. Это демоменю; ресторан должен подтвердить состав и контакт с аллергенами.`
       : `Based on the published recipes, these are closer to your profile: ${matches.map(dish=>dish.name).join(", ")}. The restaurant must confirm actual ingredients and cross-contact.`,
-    recommendations:matches.map(dish=>({id:dish.id,name:dish.name,price:dish.price,match_reasons:["Published recipe comparison"]})),
+    recommendations:matches.map(dish=>({id:dish.id,name:dish.name,price:dish.price,image_url:dish.image_url,match_reasons:[checkedProfile?.allergies.length ? "No listed conflict with saved allergies" : "Published recipe comparison"]})),
   };
 }

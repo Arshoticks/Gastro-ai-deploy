@@ -1,7 +1,8 @@
 "use client";
 
+import Image from "next/image";
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
-import { apiRequest } from "../lib/api";
+import { apiAssetUrl, apiRequest } from "../lib/api";
 import { answerDemoQuestion } from "../lib/demo-assistant";
 import { DemoProfile } from "../lib/demo-compatibility";
 import { useLanguage } from "../lib/i18n";
@@ -11,6 +12,7 @@ type SuggestedDish = {
   name: string;
   price: number;
   match_reasons: string[];
+  image_url?: string | null;
 };
 type AssistantMode = "dining" | "restaurant";
 type Message = { role: "guest" | "assistant"; text: string; sources?: string[] };
@@ -32,7 +34,7 @@ type OllamaStatus = {
 };
 
 const diningQuestions = [
-  "Show me dishes that match my profile",
+  "What can I eat without milk?",
   "What ingredients are in a dish?",
   "Recommend something within my budget",
 ];
@@ -249,9 +251,11 @@ export default function ChatAssistant({
                 <span className="eyebrow">{t("A FEW IDEAS")}</span>
                 {suggestions.map((dish) => (
                   <div className="chat-suggestion" key={dish.id}>
+                    {dish.image_url && <div className="chat-suggestion-photo"><Image src={apiAssetUrl(dish.image_url)} alt={dish.name} fill sizes="76px" /></div>}
                     <b>{dish.name}</b>
                     <span>{new Intl.NumberFormat(language === "kk" ? "kk-KZ" : language === "ru" ? "ru-RU" : "en-US", { maximumFractionDigits: 0 }).format(dish.price)} ₸</span>
-                    <small>{dish.match_reasons.slice(0, 2).map(reason => t(reason)).join(" · ")}</small>
+                    <small>{t("Why it matches:")} {dish.match_reasons.slice(0, 2).map(reason => t(reason)).join(" · ") || t("No conflicts found in the declared ingredients")}</small>
+                    {dish.id > 0 && <a href={`/menu/${dish.id}`}>{t("Dish details")} →</a>}
                   </div>
                 ))}
               </div>

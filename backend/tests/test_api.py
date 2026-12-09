@@ -637,6 +637,22 @@ class ApiSmokeTests(unittest.TestCase):
             any(item["name"] == "Peanut sesame noodles" for item in result["recommendations"])
         )
 
+    def test_chat_asks_for_dish_name_when_ingredient_question_is_unspecified(self):
+        result = asyncio.run(main.chat(
+            ChatRequest(customer_id=2, message="Какие ингредиенты входят в блюдо?"),
+            self.db,
+            self.staff,
+        ))
+        self.assertIn("название блюда", result["answer"].lower())
+
+    def test_chat_excludes_dairy_for_russian_milk_question(self):
+        result = asyncio.run(main.chat(
+            ChatRequest(customer_id=2, message="Что мне можно без молока?"),
+            self.db,
+            self.staff,
+        ))
+        self.assertFalse(any(item["name"] == "Creamy mushroom pasta" for item in result["recommendations"]))
+
     def test_chat_uses_validated_local_ollama_selection(self):
         response = MagicMock()
         response.__enter__.return_value = response

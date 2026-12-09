@@ -52,6 +52,7 @@ class RecommendationEngineTests(unittest.TestCase):
         result = assess_compatibility(profile, flagged)
         self.assertEqual(result["status"], "check")
         self.assertTrue(any("milk" in reason for reason in result["reasons"]))
+        self.assertEqual(result["allergen_matches"], [{"allergen": "milk", "ingredients": ["cheese"]}])
         self.assertTrue(any("budget" in reason for reason in result["reasons"]))
         self.assertEqual(assess_compatibility(customer(), dish(2, ingredients="", allergen_info_complete=False))["status"], "unknown")
         self.assertEqual(assess_compatibility(customer(), dish(3))["status"], "match")
@@ -59,6 +60,11 @@ class RecommendationEngineTests(unittest.TestCase):
     def test_custom_allergy_is_checked_against_declared_ingredients(self):
         profile = customer(allergies="kiwi")
         self.assertEqual(assess_compatibility(profile, dish(1, ingredients="kiwi, rice"))["status"], "check")
+
+    def test_milk_allergy_explains_russian_dairy_ingredient(self):
+        result = assess_compatibility(customer(allergies="milk"), dish(1, ingredients="шоколад, сливки, ягоды"))
+        self.assertEqual(result["status"], "check")
+        self.assertEqual(result["allergen_matches"], [{"allergen": "milk", "ingredients": ["сливки"]}])
 
     def test_declared_allergen_is_a_hard_exclusion_in_ingredients_and_allergens(self):
         profile = customer(allergies="peanuts")

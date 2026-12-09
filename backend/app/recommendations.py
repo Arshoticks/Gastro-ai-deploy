@@ -7,19 +7,19 @@ from typing import Any, Iterable
 logger = logging.getLogger(__name__)
 
 ALLERGEN_ALIASES = {
-    "peanut": {"peanut", "peanuts", "groundnut", "groundnuts"},
+    "peanut": {"peanut", "peanuts", "groundnut", "groundnuts", "арахис", "арахиса"},
     "tree nut": {
         "tree nut", "tree nuts", "almond", "almonds", "cashew", "cashews", "walnut",
         "walnuts", "hazelnut", "hazelnuts", "pistachio", "pistachios",
-        "pecan", "pecans", "macadamia",
+        "pecan", "pecans", "macadamia", "орехи", "орех", "миндаль", "миндаля", "кешью", "фундук", "грецкие орехи",
     },
-    "milk": {"milk", "cream", "butter", "cheese", "parmesan", "yogurt", "dairy"},
-    "egg": {"egg", "eggs"},
-    "wheat": {"wheat", "gluten", "flour", "bread", "pasta", "noodle", "noodles"},
-    "soy": {"soy", "soya", "soybean"},
-    "sesame": {"sesame", "tahini"},
-    "fish": {"fish", "salmon", "tuna", "cod"},
-    "shellfish": {"shellfish", "shrimp", "prawn", "crab", "lobster"},
+    "milk": {"milk", "cream", "butter", "cheese", "parmesan", "yogurt", "dairy", "молоко", "молока", "лактоза", "сливки", "сливок", "сливочный", "сливочное", "сыр", "сыра", "пармезан", "моцарелла", "чеддер", "йогурт", "сметана", "творог"},
+    "egg": {"egg", "eggs", "яйцо", "яйца", "яиц"},
+    "wheat": {"wheat", "gluten", "flour", "bread", "pasta", "noodle", "noodles", "пшеница", "пшеницы", "глютен", "мука", "муки", "булочка", "хлеб"},
+    "soy": {"soy", "soya", "soybean", "соя", "соевый", "соевое"},
+    "sesame": {"sesame", "tahini", "кунжут", "тахини"},
+    "fish": {"fish", "salmon", "tuna", "cod", "рыба", "лосось", "тунец", "треска"},
+    "shellfish": {"shellfish", "shrimp", "prawn", "crab", "lobster", "креветки", "краб", "лобстер"},
 }
 
 DIET_TAGS = {
@@ -149,10 +149,15 @@ def assess_compatibility(customer: Any, item: Any) -> dict[str, Any]:
     complete = bool(getattr(item, "allergen_info_complete", False)) and bool(ingredients)
     allergies = _values(getattr(customer, "allergies", ""))
     declared_text = _normal(" ".join(ingredients + _values(getattr(item, "allergens", ""))))
+    allergen_matches: list[dict[str, Any]] = []
     for allergy in allergies:
         aliases = _expanded_terms([allergy])
         if any(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", declared_text) for term in aliases):
             reasons.append(f"Contains or declares {allergy}")
+            sources = [ingredient for ingredient in ingredients if any(
+                re.search(rf"(?<!\w){re.escape(term)}(?!\w)", _normal(ingredient)) for term in aliases
+            )]
+            allergen_matches.append({"allergen": allergy, "ingredients": sources})
 
     diet = _normal(getattr(customer, "diet", ""))
     tags = _terms(getattr(item, "diet_tags", ""))
@@ -172,7 +177,8 @@ def assess_compatibility(customer: Any, item: Any) -> dict[str, Any]:
         reasons.append("Spicier than your preferred level")
 
     if reasons:
-        return {"status": "check", "reasons": reasons, "information_complete": complete}
+        return {"status": "check", "reasons": reasons, "information_complete": complete,
+                "allergen_matches": allergen_matches}
     if not complete:
         return {"status": "unknown", "reasons": ["Information unavailable — ask restaurant staff"], "information_complete": False}
     matches = ["No conflicts found in the declared ingredients"]
@@ -314,6 +320,8 @@ class RecommendationEngine:
 
             score = 0.0
             reasons: list[str] = []
+            if allergies:
+                reasons.append("No listed conflict with saved allergies")
             item_id = int(item.id)
             item_name = _normal(getattr(item, "name", ""))
             item_cuisine = _normal(getattr(item, "cuisine", ""))

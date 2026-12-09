@@ -55,6 +55,12 @@ class MenuItemWrite(BaseModel):
             raise ValueError("This field must not be blank")
         return normalized
 
+    @model_validator(mode="after")
+    def reviewed_allergens_need_ingredients(self):
+        if self.allergen_info_complete and not any(part.strip() for part in self.ingredients):
+            raise ValueError("List ingredients before marking allergen information reviewed")
+        return self
+
 class ChatTurn(BaseModel):
     role: Literal["guest", "gasto"]
     content: str = Field(min_length=1, max_length=1000)

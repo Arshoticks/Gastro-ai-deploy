@@ -14,6 +14,7 @@ test("milk allergy flags sourced chocolate mousse", () => {
   }, sweet);
   assert.equal(assessment.status, "check");
   assert.deepEqual(assessment.allergen_conflicts, ["milk"]);
+  assert.deepEqual(assessment.allergen_matches, [{allergen:"milk",ingredients:["крем-фреш"]}]);
   assert.equal(assessment.information_complete, false);
 });
 

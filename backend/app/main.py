@@ -981,9 +981,10 @@ _DINING_COPY = {
         "not_listed": "not provided",
         "allergens": " Declared allergens: {allergens}.",
         "incomplete": " Allergy information for this dish is incomplete, so I cannot confirm it is safe.",
-        "excluded": " This dish conflicts with your saved allergy profile and is excluded from recommendations.",
+        "excluded": " This dish contains an allergen from your profile or question and is excluded from recommendations.",
         "confirm": " Please confirm ingredients and cross-contact with restaurant staff.",
         "suggestion": "From the available menu, I recommend: {suggestions}.",
+        "ask_dish": "Tell me the dish name, and I will show its listed ingredients and allergens.",
         "no_match": "I couldn't find an available dish matching your request. Please ask the restaurant team for help.",
         "allergy_note": " Dishes with matching or incomplete allergen information were excluded; staff should still verify cross-contact.",
     },
@@ -992,9 +993,10 @@ _DINING_COPY = {
         "not_listed": "не указано",
         "allergens": " Указанные аллергены: {allergens}.",
         "incomplete": " Информация об аллергенах неполная, поэтому я не могу подтвердить безопасность блюда.",
-        "excluded": " Это блюдо не подходит к сохранённому профилю аллергий и исключено из рекомендаций.",
+        "excluded": " В составе есть аллерген из вашего профиля или вопроса, поэтому блюдо исключено из рекомендаций.",
         "confirm": " Пожалуйста, уточните состав и возможный контакт с аллергенами у сотрудников ресторана.",
         "suggestion": "Из доступного меню могу предложить: {suggestions}.",
+        "ask_dish": "Напишите название блюда, и я покажу указанные в меню ингредиенты и аллергены.",
         "no_match": "В доступном меню не нашлось блюда, подходящего под ваш запрос. Уточните варианты у команды ресторана.",
         "allergy_note": " Блюда с совпадающими аллергенами или неполной информацией исключены; возможный контакт с аллергенами нужно уточнить у сотрудников.",
     },
@@ -1048,6 +1050,9 @@ def _fallback_chat(
         else:
             answer += copy["confirm"]
         return answer
+
+    if asks_details and not mentioned and re.search(r"ingredient|состав|ингредиент|содержит", message.lower()):
+        return copy["ask_dish"]
 
     answer = _recommendation_answer(message, ranked)
     if customer.allergies or extra_allergens:
