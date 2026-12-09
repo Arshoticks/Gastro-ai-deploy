@@ -9,6 +9,15 @@ type Messages = Record<string, Message>;
 const translations: Record<Language, Messages> = {
   en: {},
   ru: {
+    "Demo menu · example ingredients and prices are not verified by a restaurant. Ordering is disabled.": "Пример меню: состав и цены не подтверждены рестораном. Заказ отключён.",
+    "Example ingredient list is unverified — ask restaurant staff": "Примерный состав не подтверждён — уточните у сотрудников",
+    "Example ingredients are not verified by the restaurant.": "Это примерный состав. Ресторан ещё не подтвердил ингредиенты и аллергены.",
+    "Example recipe contains {allergen}. Avoid until restaurant staff confirms the ingredients.": "В примерном составе есть {allergen}. При аллергии не выбирайте это блюдо, пока ресторан не подтвердит состав.",
+    "Example recipe does not match a vegan diet.": "Примерный состав не подходит для веганского питания.",
+    "Example recipe does not match a vegetarian diet.": "Примерный состав не подходит для вегетарианского питания.",
+    "Example recipe contains gluten or wheat.": "В примерном составе есть глютен или пшеница.",
+    "Dish exceeds your budget.": "Цена выше вашего бюджета.", "Dish is spicier than your preferred level.": "Блюдо острее, чем вы предпочитаете.",
+    "milk": "молоко", "egg": "яйца", "wheat": "пшеница", "peanut": "арахис", "tree nuts": "орехи", "fish": "рыба", "shellfish": "морепродукты", "soy": "соя", "sesame": "кунжут",
     "Matches with your profile": "Подходит вашему профилю",
     "Information unavailable — ask restaurant staff": "Нет данных — уточните у сотрудников ресторана",
     "Confirm ingredients and cross-contact with restaurant staff.": "Уточните состав и возможный контакт с аллергенами у сотрудников.",
@@ -334,6 +343,11 @@ const translations: Record<Language, Messages> = {
     "The request could not be completed ({status}).": "Не удалось выполнить запрос ({status}).",
   },
   kk: {
+    "Demo menu · example ingredients and prices are not verified by a restaurant. Ordering is disabled.": "Мәзір үлгісі: құрам мен бағалар мейрамханамен расталмаған. Тапсырыс өшірілген.",
+    "Example ingredient list is unverified — ask restaurant staff": "Құрам үлгісі расталмаған — қызметкерлерден сұраңыз",
+    "Example ingredients are not verified by the restaurant.": "Бұл үлгі құрам. Мейрамхана ингредиенттер мен аллергендерді әлі растаған жоқ.",
+    "Example recipe contains {allergen}. Avoid until restaurant staff confirms the ingredients.": "Үлгі құрамда {allergen} бар. Құрамы расталмайынша, аллергияңыз болса бұл тағамды таңдамаңыз.",
+    "milk": "сүт", "egg": "жұмыртқа", "wheat": "бидай", "peanut": "жержаңғақ", "tree nuts": "жаңғақ", "fish": "балық", "shellfish": "теңіз өнімдері", "soy": "соя", "sesame": "күнжіт",
     "Matches with your profile": "Профиліңізге сәйкес келеді",
     "Information unavailable — ask restaurant staff": "Ақпарат жоқ — мейрамхана қызметкерлерінен сұраңыз",
     "Calories": "Калория", "Spice level": "Ащылық", "Calories (kcal)": "Калория (ккал)",
