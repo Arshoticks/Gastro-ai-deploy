@@ -9,6 +9,11 @@ type Messages = Record<string, Message>;
 const translations: Record<Language, Messages> = {
   en: {},
   ru: {
+    "General AI connected": "Общая ИИ-модель подключена",
+    "Published demo recipes": "Опубликованные рецепты демоменю",
+    "Published recipe comparison": "Сравнение с опубликованным рецептом",
+    "Save your profile to check this dish": "Сохраните профиль, чтобы проверить блюдо",
+    "Matches saved profile based on the published recipe; restaurant preparation is not verified.": "По опубликованному рецепту блюдо соответствует профилю. Состав и приготовление в ресторане нужно уточнить.",
     "Demo menu · ingredients come from linked published recipes. The restaurant has not confirmed these dishes or prices. Ordering is disabled.": "Демоменю: состав взят из опубликованных рецептов по ссылкам. Ресторан не подтвердил блюда и цены. Заказ отключён.",
     "Published recipe is not confirmed by this restaurant": "Ресторан не подтвердил состав из рецепта",
     "Published ingredients are not verified by the restaurant.": "Состав указан по опубликованному рецепту, но не проверен рестораном.",
@@ -349,6 +354,11 @@ const translations: Record<Language, Messages> = {
     "The request could not be completed ({status}).": "Не удалось выполнить запрос ({status}).",
   },
   kk: {
+    "General AI connected": "Жалпы ЖИ моделі қосылды",
+    "Published demo recipes": "Үлгі мәзірдің жарияланған рецептері",
+    "Published recipe comparison": "Жарияланған рецептпен салыстыру",
+    "Save your profile to check this dish": "Тағамды тексеру үшін профиліңізді сақтаңыз",
+    "Matches saved profile based on the published recipe; restaurant preparation is not verified.": "Жарияланған рецепт бойынша тағам профиліңізге сәйкес. Мейрамханадағы құрам мен әзірлеуді нақтылаңыз.",
     "Demo menu · ingredients come from linked published recipes. The restaurant has not confirmed these dishes or prices. Ordering is disabled.": "Үлгі мәзір: құрам сілтемедегі жарияланған рецептерден алынған. Мейрамхана тағамдар мен бағаларды растамаған. Тапсырыс өшірілген.",
     "Published recipe is not confirmed by this restaurant": "Рецепт құрамы мейрамханамен расталмаған",
     "Published ingredients are not verified by the restaurant.": "Құрам жарияланған рецепттен алынған, бірақ мейрамханамен тексерілмеген.",

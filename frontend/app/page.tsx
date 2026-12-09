@@ -410,6 +410,8 @@ export default function Home() {
         customerId={account.role === "guest" ? account.customer_id : selectedCustomerId}
         isStaff={account.role === "staff"}
         canAccessDining={hasPermission(account, "customers")}
+        hasLiveMenu={menu.length > 0}
+        profile={customer}
       />
     </main>
   );

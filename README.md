@@ -74,7 +74,7 @@ ollama pull qwen3:1.7b
 Invoke-RestMethod http://localhost:11434/api/tags
 ```
 
-Set `OLLAMA_BASE_URL=http://localhost:11434` and `OLLAMA_MODEL=qwen3:1.7b` in `backend/.env`, then restart the backend. Guest dining inference allows 20 seconds by default (`OLLAMA_TIMEOUT_SECONDS`) to accommodate local model startup; the frontend chat request allows 30 seconds. The legacy `OLLAMA_URL` setting remains supported. No hosted AI key is required. Optional Sentence Transformers support downloads no model automatically; set `INSTALL_LOCAL_SEMANTICS=1`, `LOCAL_MODEL_DIRECTORY`, and `SENTENCE_TRANSFORMER_MODEL` only when you already have a local model directory.
+Set `OLLAMA_BASE_URL=http://localhost:11434` and `OLLAMA_MODEL=qwen3:1.7b` in `backend/.env`, then restart the backend. Guest dining inference allows 20 seconds by default (`OLLAMA_TIMEOUT_SECONDS`) to accommodate local model startup; the frontend chat request allows 30 seconds. The legacy `OLLAMA_URL` setting remains supported. Menu matching works without a hosted AI key. For open-ended guest questions, optionally set `OPENAI_API_KEY` and `OPENAI_MODEL` on the backend; only those general chat messages and recent chat turns are sent to the Responses API. Do not put the key in the frontend. Optional Sentence Transformers support downloads no model automatically; set `INSTALL_LOCAL_SEMANTICS=1`, `LOCAL_MODEL_DIRECTORY`, and `SENTENCE_TRANSFORMER_MODEL` only when you already have a local model directory.
 
 The staff assistant provides read-only, allowlisted analytics tools. Tool access follows staff permissions; customer profiles and identifiers are not sent to Ollama. Sales, inventory, recipes, current ingredient unit costs, and entered expenses come from the configured database. Dish margins and gross-profit figures are estimates based on current ingredient costs, not historical cost accounting. Recipe-based ingredient usage is an estimate from completed orders and is never automatically deducted from physical stock. Payment settlement, supplier lead times, and reorder targets are not stored, so cash flow and purchase quantities cannot be calculated.
 
@@ -169,10 +169,11 @@ npm run build
 - `SEED_DEMO_DATA` — set `true` only for the explicitly seeded demo dataset.
 - `NEXT_PUBLIC_API_URL` — browser-reachable backend URL; defaults to localhost in development.
 - `OLLAMA_BASE_URL` — local Ollama base URL; `OLLAMA_URL` remains a compatibility alias.
-- `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_SECONDS`, `OLLAMA_CHAT_TIMEOUT_SECONDS` — local AI model and request timeouts; no hosted API key.
+- `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_SECONDS`, `OLLAMA_CHAT_TIMEOUT_SECONDS` — local AI model and request timeouts.
+- `OPENAI_API_KEY`, `OPENAI_MODEL` — optional backend-only general question answering; menu and allergy checks remain local.
 - `SENTENCE_TRANSFORMER_MODEL`, `INSTALL_LOCAL_SEMANTICS`, `LOCAL_MODEL_DIRECTORY` — optional local semantic-ranking configuration.
 
-`NEXT_PUBLIC_API_URL` is passed as a Docker build argument because Next.js embeds public variables in the browser bundle at build time. Never put provider credentials in frontend variables or source code. This project does not send chat content to a hosted AI provider.
+`NEXT_PUBLIC_API_URL` is passed as a Docker build argument because Next.js embeds public variables in the browser bundle at build time. Never put provider credentials in frontend variables or source code. When `OPENAI_API_KEY` is configured, general chat messages and recent turns are sent to OpenAI; saved profiles and restaurant business records are not automatically included. Users can still type sensitive details into a general question.
 
 ## Main API endpoints
 

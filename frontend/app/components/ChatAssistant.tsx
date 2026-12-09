@@ -2,6 +2,8 @@
 
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { apiRequest } from "../lib/api";
+import { answerDemoQuestion } from "../lib/demo-assistant";
+import { DemoProfile } from "../lib/demo-compatibility";
 import { useLanguage } from "../lib/i18n";
 
 type SuggestedDish = {
@@ -14,7 +16,7 @@ type AssistantMode = "dining" | "restaurant";
 type Message = { role: "guest" | "assistant"; text: string; sources?: string[] };
 type ChatResponse = {
   answer: string;
-  mode: "rules" | "ollama";
+  mode: "rules" | "ollama" | "openai" | "demo";
   assistant_mode?: AssistantMode;
   data_sources?: string[];
   ollama_status?: OllamaStatus;
@@ -44,10 +46,14 @@ export default function ChatAssistant({
   customerId,
   isStaff,
   canAccessDining,
+  hasLiveMenu,
+  profile,
 }: {
   customerId: number | null;
   isStaff: boolean;
   canAccessDining: boolean;
+  hasLiveMenu: boolean;
+  profile: DemoProfile | null;
 }) {
   const { t, language } = useLanguage();
   const [open, setOpen] = useState(false);
@@ -58,7 +64,7 @@ export default function ChatAssistant({
   const [busy, setBusy] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [error, setError] = useState("");
-  const [aiMode, setAiMode] = useState<"rules" | "ollama" | null>(null);
+  const [aiMode, setAiMode] = useState<ChatResponse["mode"] | null>(null);
   const [ollamaStatus, setOllamaStatus] = useState<OllamaStatus | null>(null);
   const [retryMessage, setRetryMessage] = useState("");
   const busyRef = useRef(false);
@@ -120,6 +126,15 @@ export default function ChatAssistant({
       setMessages((current) => [...current, { role: "guest", text: message }]);
     }
     try {
+      const demoReply = assistantMode === "dining" && !hasLiveMenu
+        ? answerDemoQuestion(message, profile, language) : null;
+      if (demoReply) {
+        setMessages(current => [...current,{role:"assistant",text:demoReply.answer,sources:["Published demo recipes"]}]);
+        setSuggestions(demoReply.recommendations);
+        setAiMode("demo");
+        setRetryMessage("");
+        return;
+      }
       const conversation = retry ? messages.slice(0, -1) : messages;
       const result = await apiRequest<ChatResponse>("/chat", {
         method: "POST",
@@ -190,7 +205,7 @@ export default function ChatAssistant({
           )}
           <div className="chat-status">
             <span className={`chat-status-dot ${isRestaurantMode && !ollamaStatus?.available ? "is-offline" : ""}`} />
-            {isRestaurantMode ? statusText : aiMode === "ollama" ? t("Local AI recommendations") : t("Menu and preference assistant")}
+            {isRestaurantMode ? statusText : aiMode === "ollama" ? t("Local AI recommendations") : aiMode === "openai" ? t("General AI connected") : aiMode === "demo" ? t("Published demo recipes") : t("Menu and preference assistant")}
           </div>
           {isRestaurantMode && ollamaStatus?.error && (
             <p className="chat-ai-warning" role="status">{t(ollamaStatus.error)} {t("The assistant can still summarize verified restaurant records.")}</p>

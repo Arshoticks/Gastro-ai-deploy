@@ -346,6 +346,23 @@ class ApiSmokeTests(unittest.TestCase):
             any(item["name"] in result["answer"] for item in result["recommendations"])
         )
 
+    def test_general_question_uses_optional_model_without_sending_profile(self):
+        with patch("app.main.answer_general_question", return_value="Gravity attracts masses.") as provider:
+            result = asyncio.run(main.chat(
+                ChatRequest(customer_id=1, message="What is gravity?"), self.db, self.staff,
+            ))
+        self.assertEqual(result["mode"], "openai")
+        self.assertEqual(result["answer"], "Gravity attracts masses.")
+        provider.assert_called_once_with("What is gravity?", [])
+
+    def test_general_question_explains_when_model_is_unavailable(self):
+        with patch("app.main.answer_general_question", return_value=None):
+            result = asyncio.run(main.chat(
+                ChatRequest(customer_id=1, message="Что такое гравитация?"), self.db, self.staff,
+            ))
+        self.assertEqual(result["mode"], "rules")
+        self.assertIn("не подключена", result["answer"])
+
     def test_staff_restaurant_chat_uses_permission_filtered_fallback(self):
         self.staff.staff_profile = main.StaffProfile(
             full_name="Kitchen Lead",

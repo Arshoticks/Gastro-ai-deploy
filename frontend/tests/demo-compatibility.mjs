@@ -17,13 +17,15 @@ test("milk allergy flags sourced chocolate mousse", () => {
   assert.equal(assessment.information_complete, false);
 });
 
-test("unverified demo ingredients never produce a green match", () => {
+test("published ingredients can match a saved profile without claiming verified safety", () => {
   assert.ok(sweet);
   const assessment = assessDemoDish({
     allergies: [], diet: "No restriction", disliked_ingredients: [],
     budget_max: null, spice_level: 4,
   }, sweet);
-  assert.equal(assessment.status, "unknown");
+  assert.equal(assessment.status, "match");
+  assert.equal(assessment.information_complete, false);
+  assert.equal(assessDemoDish(null, sweet).status, "unknown");
 });
 
 test("milk sensitivity alias and budget are reflected in warnings", () => {

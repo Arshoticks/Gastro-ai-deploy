@@ -9,7 +9,7 @@ export type DemoProfile = {
 };
 
 export type DemoAssessment = {
-  status: "check" | "unknown";
+  status: "match" | "check" | "unknown";
   reasons: string[];
   allergen_conflicts: string[];
   information_complete: false;
@@ -66,5 +66,10 @@ export function assessDemoDish(profile: DemoProfile | null, dish: MenuDish): Dem
   if (conflicts.length || reasons.length) return {
     status: "check", reasons, allergen_conflicts: conflicts, information_complete: false,
   };
-  return unknown;
+  return {
+    status: "match",
+    reasons: ["Matches saved profile based on the published recipe; restaurant preparation is not verified."],
+    allergen_conflicts: [],
+    information_complete: false,
+  };
 }

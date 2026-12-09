@@ -31,6 +31,7 @@ from .models import Account, Customer, Expense, InventoryItem, MenuItem, MenuRec
 from .recommendations import allergens_blocked, assess_compatibility, recommendation_engine
 from .schemas import ChatRequest, ExpenseWrite, GuestRegistration, InventoryItemCreate, InventoryItemUpdate, LoginRequest, MenuItemWrite, MenuRecipeWrite, OrderCreate, OrderStatusUpdate, PreferencesUpdate, RatingUpdate, RestaurantSettingsWrite, StaffCreate, StaffUpdate, StockMovementWrite
 from .ollama_restaurant import ask_restaurant_assistant, ollama_base_url, ollama_status
+from .general_assistant import answer_general_question
 
 app = FastAPI(title="Gastro ai API", version="1.0.0")
 logger = logging.getLogger(__name__)
@@ -1053,6 +1054,34 @@ def _fallback_chat(
         answer += copy["allergy_note"]
     return answer
 
+
+def _is_dining_question(message: str, menu: list[MenuItem]) -> bool:
+    if any(_item_mentioned(message, item) for item in menu):
+        return True
+    if re.match(r"^(что такое|что значит|объясни|what is|explain)\b", message.casefold()):
+        return False
+    return bool(re.search(
+        r"menu|dish|food|eat|ingredient|allerg|diet|spic|budget|price|recipe|"
+        r"mediterranean|italian|japanese|korean|something|would like|recommend|"
+        r"меню|блюд|ед[ауе]|поесть|ужин|состав|ингредиент|аллерг|диет|остр|бюджет|цен|рецепт|рекоменд|посовет|"
+        r"мәзір|тағам|аллерг|құрам",
+        message.casefold(),
+    ))
+
+
+def _general_fallback(message: str) -> str:
+    if _chat_language(message) == "ru":
+        return (
+            "Я могу отвечать на вопросы о профиле, составе и подборе блюд. "
+            "Модель для ответов на произвольные темы сейчас не подключена. "
+            "Пока она не подключена, не буду придумывать ответ."
+        )
+    return (
+        "I can help with your profile, dish ingredients, and menu recommendations. "
+        "The model for open-ended general questions is not connected yet. "
+        "I won't invent an answer while it is unavailable."
+    )
+
 def _ask_ollama(message: str, customer: Customer, menu: list[MenuItem], history: list[dict[str, str]]) -> list[int] | None:
     base_url = ollama_base_url()
     model = os.getenv("OLLAMA_MODEL", "qwen3:1.7b").strip()
@@ -1172,6 +1201,16 @@ async def chat(
     if not customer:
         raise HTTPException(404, "Customer not found")
     menu = db.query(MenuItem).filter(MenuItem.available == 1).all()
+    if not _is_dining_question(data.message, menu):
+        history_turns = [{"role": turn.role, "content": turn.content} for turn in data.history]
+        general_answer = await asyncio.to_thread(answer_general_question, data.message, history_turns)
+        return {
+            "answer": general_answer or _general_fallback(data.message),
+            "mode": "openai" if general_answer else "rules",
+            "assistant_mode": "dining",
+            "data_sources": ["General AI"] if general_answer else ["Gastro AI help"],
+            "recommendations": [],
+        }
     history = db.query(Order).filter(Order.customer_id == customer.id).all()
     extra_allergens = _allergen_terms_from_message(data.message)
     ranked = recommendation_engine.rank(customer, menu, history, query=data.message, extra_allergens=extra_allergens)
