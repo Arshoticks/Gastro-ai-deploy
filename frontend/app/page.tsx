@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
-import MenuCatalog from "./components/MenuCatalog";
+import MenuCatalog, { Compatibility } from "./components/MenuCatalog";
 import ChatAssistant from "./components/ChatAssistant";
 import { FinanceModule, InventoryModule, SettingsModule, StaffModule } from "./components/RestaurantModules";
 import { apiAssetUrl, apiRequest, SESSION_EXPIRED_EVENT } from "./lib/api";
@@ -12,7 +12,7 @@ import "./chat.css";
 import "./recommendation-ui.css";
 import "./auth.css";
 
-type MenuItem = { id:number; name:string; category:string; description:string; ingredients:string[]; allergens:string[]; diet_tags:string[]; price:number; available:boolean; cuisine:string; spice_level:number; allergen_info_complete:boolean; image_url?:string|null; match_score?:number; match_reasons?:string[]; allergen_status?:"declared"|"unknown" };
+type MenuItem = { id:number; name:string; category:string; description:string; ingredients:string[]; allergens:string[]; diet_tags:string[]; price:number; available:boolean; cuisine:string; spice_level:number; allergen_info_complete:boolean; calories?:number|null; image_url?:string|null; match_score?:number; match_reasons?:string[]; allergen_status?:"declared"|"unknown" };
 type MenuItemPayload = Omit<MenuItem, "id" | "image_url" | "match_score" | "match_reasons" | "allergen_status">;
 type RecipeInventoryItem = { id:number; name:string; unit:string; unit_cost:number|null };
 type RecipeIngredient = { inventory_item_id:number; name:string; unit:string; quantity_per_serving:number; unit_cost:number|null; estimated_line_cost:number|null; is_active:boolean };
@@ -55,6 +55,7 @@ export default function Home() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [report, setReport] = useState<Report | null>(null);
   const [recommended, setRecommended] = useState<MenuItem[]>([]);
+  const [compatibility, setCompatibility] = useState<Record<string, Compatibility>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -92,6 +93,15 @@ export default function Home() {
   }, [theme]);
 
   useEffect(() => {
+    apiRequest<{name:string;brand_start:string;brand_end:string;brand_accent:string}>("/restaurant/brand")
+      .then(brand => {
+        document.documentElement.style.setProperty("--brand-start", brand.brand_start);
+        document.documentElement.style.setProperty("--brand-end", brand.brand_end);
+        document.documentElement.style.setProperty("--brand-accent", brand.brand_accent);
+      }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     apiRequest<Account>("/auth/me")
       .then(setAccount)
       .catch((requestError: unknown) => {
@@ -108,7 +118,7 @@ export default function Home() {
     if (new URLSearchParams(window.location.search).get("next") === "menu") setTab("Menu & matches");
     const expire = () => {
       loadVersion.current++;
-      setAccount(null); setCustomer(null); setCustomers([]); setOrders([]); setReport(null); setRecommended([]);
+      setAccount(null); setCustomer(null); setCustomers([]); setOrders([]); setReport(null); setRecommended([]); setCompatibility({});
       setAuthError(t("Your session has expired. Please sign in again."));
     };
     window.addEventListener(SESSION_EXPIRED_EVENT, expire);
@@ -138,15 +148,16 @@ export default function Home() {
     const activeCustomerId = account.role === "guest" ? account.customer_id
       : selectedCustomerId && cs.some(item => item.id === selectedCustomerId) ? selectedCustomerId : cs[0]?.id ?? null;
     if (account.role === "staff") setSelectedCustomerId(activeCustomerId);
-    const [c,recs,o,r] = await Promise.all([
+    const [c,recs,checks,o,r] = await Promise.all([
       activeCustomerId ? read(apiRequest<Customer | null>(`/customers/${activeCustomerId}`), null) : Promise.resolve(null),
       activeCustomerId ? read(apiRequest<{items:MenuItem[]}>(`/menu/recommendations?customer_id=${activeCustomerId}`), {items:[]}) : Promise.resolve({items:[]}),
+      activeCustomerId ? read(apiRequest<Record<string, Compatibility>>(`/menu/compatibility?customer_id=${activeCustomerId}`), {}) : Promise.resolve({}),
       hasPermission(account,"orders") ? read(apiRequest<Order[]>("/orders"), []) : Promise.resolve([]),
       hasPermission(account,"finance") ? read(apiRequest<Report | null>(`/reports/daily?date=${date}`), null) : Promise.resolve(null),
     ]);
     await healthCheck;
     if (version !== loadVersion.current) return;
-    setCustomer(c); setOrders(o); setReport(r); setRecommended(recs.items);
+    setCustomer(c); setOrders(o); setReport(r); setRecommended(recs.items); setCompatibility(checks);
     if (c) {
       setDraftName(c.name); setDraftAllergies(c.allergies); setDraftDiet(c.diet); setDraftStatus(c.status); setDraftNotes(c.notes);
       setDraftCuisines(c.cuisine_preferences.join(", ")); setDraftFavorites(c.favorite_dishes.join(", "));
@@ -188,6 +199,8 @@ export default function Home() {
       setCustomer(updated); setSaved(true);
       const recs = await apiRequest<{items:MenuItem[]}>(`/menu/recommendations?customer_id=${customer.id}`);
       setRecommended(recs.items);
+      setCompatibility(await apiRequest<Record<string, Compatibility>>(`/menu/compatibility?customer_id=${customer.id}`));
+      setTab("Menu & matches");
     } catch(e) { setError(t(e instanceof Error ? e.message : "Could not save preferences.")); }
     finally { setSaving(false); }
   }
@@ -373,7 +386,7 @@ export default function Home() {
           {loading && <div className="loading-line">{t("Loading your workspace…")}</div>}
           {!loading && <>
           {tab==="Overview" && <Overview customer={customer} report={report} menu={menu} recommended={recommended} setTab={setTab} placeOrder={placeOrder} orderBusy={orderBusy} isStaff={account.role==="staff"} canManageOrders={hasPermission(account,"orders")} canManageInventory={hasPermission(account,"inventory")}/>}
-          {tab==="Menu & matches" && <MenuView items={filteredMenu} recommended={recommended} search={search} setSearch={setSearch} placeOrder={placeOrder} orderBusy={orderBusy} hasMenu={menu.length>0} isStaff={account.role==="staff"} canManageRecipes={hasPermission(account,"inventory")} managedItems={managedMenu} saveMenuItem={saveMenuItem} archiveMenuItem={archiveMenuItem} uploadMenuImage={uploadMenuImage} removeMenuImage={removeMenuImage} menuBusy={menuBusy}/>}
+          {tab==="Menu & matches" && <MenuView items={filteredMenu} recommended={recommended} compatibility={compatibility} search={search} setSearch={setSearch} placeOrder={placeOrder} orderBusy={orderBusy} hasMenu={menu.length>0} isStaff={account.role==="staff"} canManageRecipes={hasPermission(account,"inventory")} managedItems={managedMenu} saveMenuItem={saveMenuItem} archiveMenuItem={archiveMenuItem} uploadMenuImage={uploadMenuImage} removeMenuImage={removeMenuImage} menuBusy={menuBusy}/>}
           {(tab==="My profile" || tab==="Guest profile") && customer && <>
             <Profile name={draftName} setName={setDraftName} allergies={draftAllergies} setAllergies={setDraftAllergies} diet={draftDiet} setDiet={setDraftDiet} status={draftStatus} setStatus={setDraftStatus} notes={draftNotes} setNotes={setDraftNotes} save={savePreferences} saved={saved} saving={saving} isStaff={account.role==="staff"}/>
             <TastePreferences cuisines={draftCuisines} setCuisines={setDraftCuisines} favorites={draftFavorites} setFavorites={setDraftFavorites} dislikes={draftDislikes} setDislikes={setDraftDislikes} budgetMin={draftBudgetMin} setBudgetMin={setDraftBudgetMin} budgetMax={draftBudgetMax} setBudgetMax={setDraftBudgetMax} spice={draftSpice} setSpice={setDraftSpice} save={savePreferences} saved={saved} saving={saving}/>
@@ -423,13 +436,13 @@ function DishCard({item,action,busy}:{item:MenuItem;action:()=>void;busy:boolean
   const image = item.image_url ? apiAssetUrl(item.image_url) : DISH_IMAGES[(item.id - 1) % DISH_IMAGES.length];
   return <article className="dish-card"><div className="dish-visual"><Image src={image} alt={item.name} className="dish-image" fill sizes="(max-width: 700px) 100vw, (max-width: 1200px) 50vw, 33vw" /><span className="dish-category">{item.category}</span></div><div className="dish-info"><div className="dish-title-row"><h3>{item.name}</h3><b>{money(item.price)}</b></div><p>{item.description}</p>{item.match_reasons?.[0]&&<p className="match-reason">{t(item.match_reasons[0])}</p>}<div className="tag-row">{item.diet_tags.slice(0,2).map(tag=><span key={tag} className="tag">{t(tag)}</span>)}</div><small className={`allergen-note ${item.allergen_info_complete?"":"allergen-unknown"}`}>{item.allergen_info_complete?t("Allergen details on file · confirm with staff"):t("Allergen details not confirmed")}</small><button className="dish-action" onClick={action} disabled={busy}>{busy?t("Recording…"):t("Record order")} <span>↗</span></button></div></article>;
 }
-function MenuView({items,recommended,search,setSearch,placeOrder,orderBusy,hasMenu,isStaff,canManageRecipes,managedItems,saveMenuItem,archiveMenuItem,uploadMenuImage,removeMenuImage,menuBusy}:{items:MenuItem[];recommended:MenuItem[];search:string;setSearch:(s:string)=>void;placeOrder:(i:MenuItem)=>void;orderBusy:number|null;hasMenu:boolean;isStaff:boolean;canManageRecipes:boolean;managedItems:MenuItem[];saveMenuItem:(id:number|null,item:MenuItemPayload)=>Promise<boolean>;archiveMenuItem:(id:number)=>void;uploadMenuImage:(id:number,file:File)=>void;removeMenuImage:(id:number)=>void;menuBusy:boolean}) {
+function MenuView({items,recommended,compatibility,search,setSearch,placeOrder,orderBusy,hasMenu,isStaff,canManageRecipes,managedItems,saveMenuItem,archiveMenuItem,uploadMenuImage,removeMenuImage,menuBusy}:{items:MenuItem[];recommended:MenuItem[];compatibility:Record<string,Compatibility>;search:string;setSearch:(s:string)=>void;placeOrder:(i:MenuItem)=>void;orderBusy:number|null;hasMenu:boolean;isStaff:boolean;canManageRecipes:boolean;managedItems:MenuItem[];saveMenuItem:(id:number|null,item:MenuItemPayload)=>Promise<boolean>;archiveMenuItem:(id:number)=>void;uploadMenuImage:(id:number,file:File)=>void;removeMenuImage:(id:number)=>void;menuBusy:boolean}) {
   const { t } = useLanguage();
   if (isStaff) return <MenuManagement items={managedItems} search={search} setSearch={setSearch} canManageRecipes={canManageRecipes} saveMenuItem={saveMenuItem} archiveMenuItem={archiveMenuItem} uploadMenuImage={uploadMenuImage} removeMenuImage={removeMenuImage} busy={menuBusy}/>;
-  return <MenuCatalog items={items.length ? items : demoMenu} signedIn={items.length > 0} demo={items.length === 0} recommendedIds={recommended.map(item=>item.id)}/>;
+  return <MenuCatalog items={items.length ? items : demoMenu} signedIn={items.length > 0} demo={items.length === 0} recommendedIds={recommended.map(item=>item.id)} compatibility={compatibility}/>;
 }
-type MenuDraft = {name:string;category:string;description:string;ingredients:string;allergens:string;diet_tags:string;price:string;available:boolean;cuisine:string;spice_level:string;allergen_info_complete:boolean};
-const emptyMenuDraft:MenuDraft={name:"",category:"",description:"",ingredients:"",allergens:"",diet_tags:"",price:"",available:true,cuisine:"",spice_level:"0",allergen_info_complete:false};
+type MenuDraft = {name:string;category:string;description:string;ingredients:string;allergens:string;diet_tags:string;price:string;available:boolean;cuisine:string;spice_level:string;calories:string;allergen_info_complete:boolean};
+const emptyMenuDraft:MenuDraft={name:"",category:"",description:"",ingredients:"",allergens:"",diet_tags:"",price:"",available:true,cuisine:"",spice_level:"0",calories:"",allergen_info_complete:false};
 function MenuManagement({items,search,setSearch,canManageRecipes,saveMenuItem,archiveMenuItem,uploadMenuImage,removeMenuImage,busy}:{items:MenuItem[];search:string;setSearch:(s:string)=>void;canManageRecipes:boolean;saveMenuItem:(id:number|null,item:MenuItemPayload)=>Promise<boolean>;archiveMenuItem:(id:number)=>void;uploadMenuImage:(id:number,file:File)=>void;removeMenuImage:(id:number)=>void;busy:boolean}) {
   const { t } = useLanguage();
   const [draft,setDraft]=useState<MenuDraft>(emptyMenuDraft);
@@ -449,7 +462,7 @@ function MenuManagement({items,search,setSearch,canManageRecipes,saveMenuItem,ar
       name:item.name,category:item.category,description:item.description,
       ingredients:item.ingredients.join(", "),allergens:item.allergens.join(", "),
       diet_tags:item.diet_tags.join(", "),price:String(item.price),available:item.available,
-      cuisine:item.cuisine,spice_level:String(item.spice_level),allergen_info_complete:item.allergen_info_complete,
+      cuisine:item.cuisine,spice_level:String(item.spice_level),calories:item.calories == null ? "" : String(item.calories),allergen_info_complete:item.allergen_info_complete,
     });
   }
   function resetForm() {
@@ -464,7 +477,7 @@ function MenuManagement({items,search,setSearch,canManageRecipes,saveMenuItem,ar
       allergens:draft.allergens.split(",").map(value=>value.trim()).filter(Boolean),
       diet_tags:draft.diet_tags.split(",").map(value=>value.trim()).filter(Boolean),
       price:Number(draft.price),available:draft.available,cuisine:draft.cuisine.trim()||"Unknown",
-      spice_level:Number(draft.spice_level),allergen_info_complete:draft.allergen_info_complete,
+      spice_level:Number(draft.spice_level),calories:draft.calories === "" ? null : Number(draft.calories),allergen_info_complete:draft.allergen_info_complete,
     };
     if(await saveMenuItem(editingId,payload)) resetForm();
   }
@@ -479,6 +492,7 @@ function MenuManagement({items,search,setSearch,canManageRecipes,saveMenuItem,ar
           <label className="field-label">{t("Price (₸)")}<input type="number" value={draft.price} onChange={event=>setField("price",event.target.value)} min="0.01" step="any" required/></label>
           <label className="field-label">{t("Cuisine")}<input value={draft.cuisine} onChange={event=>setField("cuisine",event.target.value)} maxLength={80}/></label>
           <label className="field-label">{t("Spice level (0–5)")}<input type="number" value={draft.spice_level} onChange={event=>setField("spice_level",event.target.value)} min="0" max="5" step="1" required/></label>
+          <label className="field-label">{t("Calories (kcal)")}<input type="number" value={draft.calories} onChange={event=>setField("calories",event.target.value)} min="0" max="10000" step="1"/></label>
         </div>
         <label className="field-label">{t("Description")}<textarea value={draft.description} onChange={event=>setField("description",event.target.value)} rows={3} maxLength={2000}/></label>
         <label className="field-label">{t("Ingredients")} <small>{t("Separate items with commas")}</small><input value={draft.ingredients} onChange={event=>setField("ingredients",event.target.value)} placeholder={t("tomato, basil, olive oil")}/></label>
@@ -586,23 +600,28 @@ function RecipeEditor({item,onClose}:{item:MenuItem;onClose:()=>void}) {
 }
 function Profile({name,setName,allergies,setAllergies,diet,setDiet,status,setStatus,notes,setNotes,save,saved,saving,isStaff}:{name:string;setName:(s:string)=>void;allergies:string[];setAllergies:(s:string[])=>void;diet:string;setDiet:(s:string)=>void;status:string;setStatus:(s:string)=>void;notes:string;setNotes:(s:string)=>void;save:()=>void;saved:boolean;saving:boolean;isStaff:boolean}) {
   const { t } = useLanguage();
-  const options=["peanuts","milk","eggs","wheat","soy","sesame","fish","shellfish","tree nuts"];
+  const options=["peanuts","tree nuts","milk","wheat","eggs","fish","shellfish","soy","sesame"];
+  const [customAllergy,setCustomAllergy]=useState("");
+  const diets=["No restriction","Vegetarian","Vegan","Pescatarian","Halal","Keto","Low-carb","High-protein","Gluten-free"];
   function toggle(a:string){setAllergies(allergies.includes(a)?allergies.filter(x=>x!==a):[...allergies,a]);}
-  return <><PageHeading eyebrow={t("YOUR DETAILS")} title={t("The things worth remembering.")} desc={t("Save your preferences once. We'll use them to highlight menu options next time.")}/><div className="profile-layout"><section className="panel form-panel"><div className="form-section"><div className="form-number">01</div><div className="form-content"><h3>{t("Your details")}</h3><p>{t("How the team should address you.")}</p><label className="field-label">{t("Full name")}<input value={name} onChange={e=>setName(e.target.value)} placeholder={t("Your name")} maxLength={120}/></label>{isStaff && <label className="field-label">{t("Customer status")}<select value={status} onChange={e=>setStatus(e.target.value)}><option value="Regular">{t("Regular")}</option><option value="VIP">VIP</option><option value="New guest">{t("New guest")}</option><option value="Staff">{t("Staff")}</option></select></label>}</div></div><div className="form-section"><div className="form-number">02</div><div className="form-content"><h3>{t("Allergies & sensitivities")}</h3><p>{t("Select anything that the kitchen should know about. Only select what applies to you.")}</p><div className="allergy-grid">{options.map(a=><button type="button" key={a} onClick={()=>toggle(a)} className={`allergy-option ${allergies.includes(a)?"selected":""}`}><span>{allergies.includes(a)?"✓":"+"}</span>{t(a)}</button>)}</div><div className="notice compact"><span>!</span><div><b>{t("Please tell the staff directly, too.")}</b><p>{t("Saved preferences are not a substitute for checking labels and cross-contact.")}</p></div></div></div></div>  <div className="form-section"><div className="form-number">03</div><div className="form-content"><h3>{t("How you like to eat")}</h3><p>{t("We can narrow down dishes based on your diet.")}</p><label className="field-label">{t("Dietary preference")}<select value={diet} onChange={e=>setDiet(e.target.value)}><option value="No restriction">{t("No restriction")}</option><option value="Vegetarian">{t("Vegetarian")}</option><option value="Vegan">{t("Vegan")}</option><option value="Gluten-free">{t("Gluten-free")}</option></select></label><label className="field-label">{t("Other preferences")}<textarea value={notes} onChange={e=>setNotes(e.target.value)} placeholder={t("e.g. sauces on the side, no onions…")} rows={3} maxLength={2000}/></label></div></div><div className="form-footer"><span>{saved?t("✓ Your changes have been saved."):t("Changes apply to future recommendations.")}</span><button className="button dark" onClick={save} disabled={saving}>{saving?t("Saving…"):t("Save preferences")} <span>→</span></button></div></section><aside className="profile-aside"><div className="profile-aside-art"><div className="avatar-large">{name.split(" ").map(s=>s[0]).slice(0,2).join("")||"G"}</div><span className="aside-star">✳</span></div><div className="panel aside-panel"><div className="eyebrow">{t("PROFILE SUMMARY")}</div><h3>{name||t("Your name")}</h3><p>{t(status)} {t("guest")} · {t(diet)}</p><div className="aside-divider"/><small>{t("Saved allergy notes")}</small><div className="tag-row">{allergies.length?allergies.map(a=><span className="tag alert-tag" key={a}>{t(a)}</span>):<span className="muted">{t("None added")}</span>}</div><div className="aside-divider"/><small>{t("Personal note")}</small><p className="note-preview">{notes||t("Your extra preferences will appear here.")}</p></div><p className="privacy-note">{t("Your profile is available only to your account and authorized restaurant staff.")}</p></aside></div></>;
+  return <><PageHeading eyebrow={t("YOUR DETAILS")} title={t("The things worth remembering.")} desc={t("Save your preferences once. We'll use them to highlight menu options next time.")}/><div className="profile-layout"><section className="panel form-panel"><div className="form-section"><div className="form-number">01</div><div className="form-content"><h3>{t("Your details")}</h3><p>{t("How the team should address you.")}</p><label className="field-label">{t("Full name")}<input value={name} onChange={e=>setName(e.target.value)} placeholder={t("Your name")} maxLength={120}/></label>{isStaff && <label className="field-label">{t("Customer status")}<select value={status} onChange={e=>setStatus(e.target.value)}><option value="Regular">{t("Regular")}</option><option value="VIP">VIP</option><option value="New guest">{t("New guest")}</option><option value="Staff">{t("Staff")}</option></select></label>}</div></div><div className="form-section"><div className="form-number">02</div><div className="form-content"><h3>{t("Allergies & sensitivities")}</h3><p>{t("Select anything that the kitchen should know about. Only select what applies to you.")}</p><div className="allergy-grid">{options.map(a=><button type="button" key={a} onClick={()=>toggle(a)} className={`allergy-option ${allergies.includes(a)?"selected":""}`}><span>{allergies.includes(a)?"✓":"+"}</span>{t(a)}</button>)}</div><div className="custom-allergy"><input aria-label={t("Other allergy or sensitivity")} value={customAllergy} onChange={event=>setCustomAllergy(event.target.value)} placeholder={t("Other allergy or sensitivity")} maxLength={80}/><button type="button" className="button outline" onClick={()=>{const value=customAllergy.trim();if(value&&!allergies.some(item=>item.toLowerCase()===value.toLowerCase()))setAllergies([...allergies,value]);setCustomAllergy("");}}>{t("Add")}</button></div><div className="notice compact"><span>!</span><div><b>{t("Please tell the staff directly, too.")}</b><p>{t("Saved preferences are not a substitute for checking labels and cross-contact.")}</p></div></div></div></div><div className="form-section"><div className="form-number">03</div><div className="form-content"><h3>{t("How you like to eat")}</h3><p>{t("We can narrow down dishes based on your diet.")}</p><label className="field-label">{t("Dietary preference")}<select value={diet} onChange={e=>setDiet(e.target.value)}>{diets.map(value=><option key={value} value={value}>{t(value)}</option>)}</select></label><label className="field-label">{t("Other preferences")}<textarea value={notes} onChange={e=>setNotes(e.target.value)} placeholder={t("e.g. sauces on the side, no onions…")} rows={3} maxLength={2000}/></label></div></div><div className="form-footer"><span>{saved?t("✓ Your changes have been saved."):t("Changes apply to future recommendations.")}</span><button className="button dark" onClick={save} disabled={saving}>{saving?t("Saving…"):t("Save preferences")} <span>→</span></button></div></section><aside className="profile-aside"><div className="profile-aside-art"><div className="avatar-large">{name.split(" ").map(s=>s[0]).slice(0,2).join("")||"G"}</div><span className="aside-star">✳</span></div><div className="panel aside-panel"><div className="eyebrow">{t("PROFILE SUMMARY")}</div><h3>{name||t("Your name")}</h3><p>{t(status)} {t("guest")} · {t(diet)}</p><div className="aside-divider"/><small>{t("Saved allergy notes")}</small><div className="tag-row">{allergies.length?allergies.map(a=><button type="button" className="tag alert-tag" key={a} onClick={()=>toggle(a)} title={t("Remove")}>{t(a)} ×</button>):<span className="muted">{t("None added")}</span>}</div><div className="aside-divider"/><small>{t("Personal note")}</small><p className="note-preview">{notes||t("Your extra preferences will appear here.")}</p></div><p className="privacy-note">{t("Your profile is available only to your account and authorized restaurant staff.")}</p></aside></div></>;
 }
 function TastePreferences({cuisines,setCuisines,favorites,setFavorites,dislikes,setDislikes,budgetMin,setBudgetMin,budgetMax,setBudgetMax,spice,setSpice,save,saved,saving}:{cuisines:string;setCuisines:(s:string)=>void;favorites:string;setFavorites:(s:string)=>void;dislikes:string;setDislikes:(s:string)=>void;budgetMin:string;setBudgetMin:(s:string)=>void;budgetMax:string;setBudgetMax:(s:string)=>void;spice:number;setSpice:(n:number)=>void;save:()=>void;saved:boolean;saving:boolean}) {
   const { t } = useLanguage();
+  const cuisineOptions=["Italian","Japanese","Korean","Chinese","Kazakh","American","Mexican","Mediterranean","Turkish"];
+  const selectedCuisines=cuisines.split(",").map(value=>value.trim()).filter(Boolean);
+  const spiceNames=["No spice","Mild","Medium","Hot","Extra hot"];
   return <section className="panel taste-panel">
     <div className="panel-head"><div><div className="eyebrow">{t("PERSONAL RECOMMENDATIONS")}</div><h3>{t("Your taste, your way")}</h3><p>{t("These details help rank dishes around your preferences.")}</p></div></div>
     <div className="taste-grid">
-      <label className="field-label">{t("Preferred cuisines")}<input value={cuisines} onChange={event=>setCuisines(event.target.value)} placeholder={t("e.g. Italian, Asian")}/></label>
+      <div className="field-label">{t("Preferred cuisines")}<div className="cuisine-options">{cuisineOptions.map(value=><button type="button" key={value} className={selectedCuisines.includes(value)?"selected":""} aria-pressed={selectedCuisines.includes(value)} onClick={()=>setCuisines((selectedCuisines.includes(value)?selectedCuisines.filter(item=>item!==value):[...selectedCuisines,value]).join(", "))}>{t(value)}</button>)}</div></div>
       <label className="field-label">{t("Favorite dishes")}<input value={favorites} onChange={event=>setFavorites(event.target.value)} placeholder={t("e.g. lentil salad, salmon")}/></label>
       <label className="field-label">{t("Ingredients you dislike")}<input value={dislikes} onChange={event=>setDislikes(event.target.value)} placeholder={t("e.g. cilantro, olives")}/></label>
       <div className="budget-fields">
         <label className="field-label">{t("Budget from (₸)")}<input type="number" min="0" value={budgetMin} onChange={event=>setBudgetMin(event.target.value)} placeholder={t("Any")}/></label>
         <label className="field-label">{t("Budget up to (₸)")}<input type="number" min="0" value={budgetMax} onChange={event=>setBudgetMax(event.target.value)} placeholder={t("Any")}/></label>
       </div>
-      <label className="field-label spice-field">{t("Preferred spice level")} <span>{spice} / 5</span><input type="range" min="0" max="5" value={spice} onChange={event=>setSpice(Number(event.target.value))}/><small>0 · {t("Mild")} <span>5 · {t("Very spicy")}</span></small></label>
+      <label className="field-label spice-field">{t("Preferred spice level")} <span>{t(spiceNames[Math.min(spice,4)])}</span><input type="range" min="0" max="4" value={Math.min(spice,4)} onChange={event=>setSpice(Number(event.target.value))}/><small>{t("No spice")} <span>{t("Extra hot")}</span></small></label>
     </div>
     <div className="taste-footer"><span>{saved?t("✓ Your preferences have been saved."):t("Saved preferences are used to rank dishes.")}</span><button className="button dark" onClick={save} disabled={saving}>{saving?t("Saving…"):t("Save taste preferences")} <span>→</span></button></div>
   </section>;

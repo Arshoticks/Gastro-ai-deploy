@@ -9,6 +9,16 @@ type Messages = Record<string, Message>;
 const translations: Record<Language, Messages> = {
   en: {},
   ru: {
+    "Matches with your profile": "Подходит вашему профилю",
+    "Information unavailable — ask restaurant staff": "Нет данных — уточните у сотрудников ресторана",
+    "Confirm ingredients and cross-contact with restaurant staff.": "Уточните состав и возможный контакт с аллергенами у сотрудников.",
+    "Recommended for your saved preferences": "Рекомендовано с учётом ваших предпочтений",
+    "Description unavailable": "Описание пока недоступно",
+    "Calories": "Калории", "Spice level": "Острота", "Calories (kcal)": "Калории (ккал)",
+    "Other allergy or sensitivity": "Другая аллергия или чувствительность",
+    "No spice": "Без остроты", "Extra hot": "Очень остро",
+    "Pescatarian": "Пескетарианство", "Halal": "Халяль", "Keto": "Кето", "Low-carb": "Мало углеводов", "High-protein": "Много белка",
+    "Gradient start": "Начальный цвет", "Gradient end": "Конечный цвет", "Accent color": "Акцентный цвет",
     "Your session has expired. Please sign in again.": "Сессия истекла. Войдите снова.",
     "Browse menu without signing in": "Посмотреть меню без входа",
     "Your profile could not be loaded. Please retry.": "Не удалось загрузить ваш профиль. Повторите попытку.",
@@ -320,6 +330,11 @@ const translations: Record<Language, Messages> = {
     "The request could not be completed ({status}).": "Не удалось выполнить запрос ({status}).",
   },
   kk: {
+    "Matches with your profile": "Профиліңізге сәйкес келеді",
+    "Information unavailable — ask restaurant staff": "Ақпарат жоқ — мейрамхана қызметкерлерінен сұраңыз",
+    "Calories": "Калория", "Spice level": "Ащылық", "Calories (kcal)": "Калория (ккал)",
+    "Other allergy or sensitivity": "Басқа аллергия немесе сезімталдық",
+    "No spice": "Ащы емес", "Extra hot": "Өте ащы",
     "Your session has expired. Please sign in again.": "Сессия аяқталды. Қайта кіріңіз.",
     "Browse menu without signing in": "Кірмей мәзірді көру",
     "Your profile could not be loaded. Please retry.": "Профиль жүктелмеді. Қайталап көріңіз.",

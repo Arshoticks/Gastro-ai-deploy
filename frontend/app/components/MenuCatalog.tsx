@@ -18,8 +18,9 @@ function DishPhoto({ item }: { item: MenuDish }) {
   </div>;
 }
 
-export default function MenuCatalog({ items, signedIn = false, demo = false, recommendedIds = [] }: {
-  items: MenuDish[]; signedIn?: boolean; demo?: boolean; recommendedIds?: number[];
+export type Compatibility = { status: "match" | "check" | "unknown"; reasons: string[]; information_complete: boolean };
+export default function MenuCatalog({ items, signedIn = false, demo = false, recommendedIds = [], compatibility = {} }: {
+  items: MenuDish[]; signedIn?: boolean; demo?: boolean; recommendedIds?: number[]; compatibility?: Record<string, Compatibility>;
 }) {
   const { t, language } = useLanguage();
   const [category, setCategory] = useState("");
@@ -70,15 +71,17 @@ export default function MenuCatalog({ items, signedIn = false, demo = false, rec
       <label className={styles.search}><span>{t("Search dishes or ingredients")}</span><input type="search" value={query} onChange={event => setQuery(event.target.value)}/></label>
     </div>
     <p className={styles.count} aria-live="polite">{filtered.length} {t("dishes")}</p>
-    <div className={styles.grid}>{filtered.map(item => <article className={styles.dish} key={item.id}>
+    <div className={styles.grid}>{filtered.map(item => { const assessment = compatibility[String(item.id)] ?? {status:"unknown" as const,reasons:["Information unavailable — ask restaurant staff"],information_complete:false}; return <article className={styles.dish} key={item.id}>
       <DishPhoto key={`${item.id}:${item.image_url}`} item={item}/>
       <div className={styles.info}><h2>{item.name}</h2>{item.description && <p>{item.description}</p>}
-        {recommendedIds.includes(item.id) && <small>{t("✓ Matches saved profile")}</small>}
+        <details className={`${styles.compatibility} ${styles[assessment.status]}`}><summary>{t(assessment.status === "match" ? "Matches with your profile" : assessment.status === "check" ? "Check your profile before ordering" : "Information unavailable — ask restaurant staff")}</summary><ul>{assessment.reasons.map((reason,index) => <li key={index}>{t(reason)}</li>)}</ul>{assessment.status === "match" && <small>{t("Confirm ingredients and cross-contact with restaurant staff.")}</small>}</details>
+        {recommendedIds.includes(item.id) && assessment.status === "match" && <small>{t("Recommended for your saved preferences")}</small>}
         <div className={styles.price}><strong>{money(item.price)}</strong><button type="button" disabled={busy} onClick={() => adjust(item.id, 1)} aria-label={`${t("Add")}: ${item.name}`}>{t("Add")} +</button></div>
-        <details><summary>{t("Dish details")}</summary><p>{item.ingredients.length ? item.ingredients.map(value => t(value)).join(" · ") : t("Allergen details not confirmed")}</p>
+        <details><summary>{t("Dish details")}</summary><p>{item.description || t("Description unavailable")}</p><p><b>{t("Ingredients")}:</b> {item.ingredients.length ? item.ingredients.map(value => t(value)).join(" · ") : t("Information unavailable — ask restaurant staff")}</p>
           {item.allergens.length > 0 && <p>{t("Declared allergens:")} {item.allergens.map(value => t(value)).join(", ")}</p>}
+          <p>{t("Calories")}: {item.calories == null ? t("Unavailable") : `${item.calories} kcal`} · {t("Spice level")}: {item.spice_level == null ? t("Unavailable") : `${item.spice_level}/5`}</p>
           <small>{t(item.allergen_info_complete ? "Allergen details on file · confirm with staff" : "Allergen details not confirmed")}</small></details>
-      </div></article>)}</div>
+      </div></article>; })}</div>
     {filtered.length === 0 && <p className={styles.notice}>{t(available.length ? "No dishes match your search." : "No dishes are currently available.")}</p>}
     <section className={styles.cart} aria-label={t("Your selection")}><h2>{t("Your selection")}</h2>
       {!selected.length && <p>{t("Your selection is empty.")}</p>}

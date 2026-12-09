@@ -28,7 +28,7 @@ from .auth import (
     verify_password,
 )
 from .models import Account, Customer, Expense, InventoryItem, MenuItem, MenuRecipeIngredient, Order, RestaurantSettings, StaffProfile, StockMovement
-from .recommendations import allergens_blocked, recommendation_engine
+from .recommendations import allergens_blocked, assess_compatibility, recommendation_engine
 from .schemas import ChatRequest, ExpenseWrite, GuestRegistration, InventoryItemCreate, InventoryItemUpdate, LoginRequest, MenuItemWrite, MenuRecipeWrite, OrderCreate, OrderStatusUpdate, PreferencesUpdate, RatingUpdate, RestaurantSettingsWrite, StaffCreate, StaffUpdate, StockMovementWrite
 from .ollama_restaurant import ask_restaurant_assistant, ollama_base_url, ollama_status
 
@@ -88,6 +88,7 @@ def serialize_menu(item: MenuItem):
         "cuisine": item.cuisine, "spice_level": item.spice_level,
         "allergen_info_complete": bool(item.allergen_info_complete),
         "image_url": item.image_url,
+        "calories": item.calories,
     }
 
 def serialize_inventory_item(item: InventoryItem):
@@ -183,6 +184,7 @@ def migrate_schema():
             "spice_level": "INTEGER NOT NULL DEFAULT 0",
             "allergen_info_complete": "BOOLEAN NOT NULL DEFAULT FALSE",
             "image_url": "VARCHAR(255)",
+            "calories": "INTEGER",
         },
         "orders": {
             "item_id": "INTEGER REFERENCES menu_items(id)",
@@ -190,6 +192,11 @@ def migrate_schema():
         },
         "inventory_items": {
             "unit_cost": "FLOAT",
+        },
+        "restaurant_settings": {
+            "brand_start": "VARCHAR(7) NOT NULL DEFAULT '#173d37'",
+            "brand_end": "VARCHAR(7) NOT NULL DEFAULT '#547f55'",
+            "brand_accent": "VARCHAR(7) NOT NULL DEFAULT '#b97842'",
         },
     }
     with engine.begin() as connection:
@@ -359,6 +366,7 @@ def create_menu_item(
         cuisine=data.cuisine.strip(),
         spice_level=data.spice_level,
         allergen_info_complete=data.allergen_info_complete,
+        calories=data.calories,
     )
     db.add(item)
     db.commit()
@@ -387,6 +395,7 @@ def update_menu_item(
     item.cuisine = data.cuisine.strip()
     item.spice_level = data.spice_level
     item.allergen_info_complete = data.allergen_info_complete
+    item.calories = data.calories
     db.commit()
     db.refresh(item)
     return serialize_menu(item)
@@ -688,6 +697,20 @@ def update_staff_member(
     db.refresh(profile)
     return serialize_staff(profile)
 
+def serialize_brand(settings: RestaurantSettings | None) -> dict[str, str]:
+    return {
+        "name": settings.name if settings and settings.name else "Gastro AI",
+        "brand_start": settings.brand_start if settings else "#173d37",
+        "brand_end": settings.brand_end if settings else "#547f55",
+        "brand_accent": settings.brand_accent if settings else "#b97842",
+    }
+
+
+@app.get("/restaurant/brand")
+def get_public_brand(db: Session = Depends(get_db)):
+    return serialize_brand(db.query(RestaurantSettings).filter(RestaurantSettings.id == 1).first())
+
+
 @app.get("/settings")
 def get_restaurant_settings(db: Session = Depends(get_db), account: Account = Depends(require_staff)):
     require_staff_permission(account, "settings")
@@ -696,10 +719,11 @@ def get_restaurant_settings(db: Session = Depends(get_db), account: Account = De
         return {
             "configured": False, "name": "", "address": "", "phone": "", "email": "",
             "currency": "KZT", "timezone": "Asia/Almaty", "opening_hours": "",
+            **serialize_brand(None),
         }
     return {"configured": True, **{
         key: getattr(settings, key)
-        for key in ("name", "address", "phone", "email", "currency", "timezone", "opening_hours")
+        for key in ("name", "address", "phone", "email", "currency", "timezone", "opening_hours", "brand_start", "brand_end", "brand_accent")
     }}
 
 @app.put("/settings")
@@ -719,7 +743,7 @@ def update_restaurant_settings(
     db.refresh(settings)
     return {"configured": True, **{
         key: getattr(settings, key)
-        for key in ("name", "address", "phone", "email", "currency", "timezone", "opening_hours")
+        for key in ("name", "address", "phone", "email", "currency", "timezone", "opening_hours", "brand_start", "brand_end", "brand_accent")
     }}
 
 @app.get("/menu/recommendations")
@@ -761,6 +785,26 @@ def recommendations(
         "engine": "semantic+rules" if any(result["semantic_used"] for result in ranked) else "rules",
         "safety_note": "Allergy matches are hard exclusions. Menu data cannot verify cross-contact; confirm ingredients with restaurant staff.",
     }
+
+
+@app.get("/menu/compatibility")
+def menu_compatibility(
+    customer_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+    account: Account = Depends(get_current_account),
+):
+    if account.role == "guest":
+        customer_id = account.customer_id
+    elif customer_id is None:
+        raise HTTPException(422, "Select a customer")
+    if customer_id is None:
+        raise HTTPException(403, "Guest profile is not available")
+    require_customer_access(account, customer_id)
+    customer = db.query(Customer).filter(Customer.id == customer_id).first()
+    if customer is None:
+        raise HTTPException(404, "Customer not found")
+    return {str(item.id): assess_compatibility(customer, item)
+            for item in db.query(MenuItem).filter(MenuItem.available == 1).all()}
 
 @app.get("/customers")
 def get_customers(db: Session = Depends(get_db), account: Account = Depends(require_staff)):

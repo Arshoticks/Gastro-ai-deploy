@@ -4,7 +4,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.recommendations import RecommendationEngine, allergens_blocked
+from app.recommendations import RecommendationEngine, allergens_blocked, assess_compatibility
 
 
 def customer(**overrides):
@@ -45,6 +45,20 @@ def dish(identifier, **overrides):
 class RecommendationEngineTests(unittest.TestCase):
     def setUp(self):
         self.engine = RecommendationEngine()
+
+    def test_compatibility_explains_conflicts_and_fails_closed(self):
+        profile = customer(allergies="milk", diet="Vegan", budget_max=3000, spice_level=1)
+        flagged = dish(1, ingredients="rice, cheese", allergens="milk", diet_tags="vegetarian", price=4000, spice_level=3)
+        result = assess_compatibility(profile, flagged)
+        self.assertEqual(result["status"], "check")
+        self.assertTrue(any("milk" in reason for reason in result["reasons"]))
+        self.assertTrue(any("budget" in reason for reason in result["reasons"]))
+        self.assertEqual(assess_compatibility(customer(), dish(2, ingredients="", allergen_info_complete=False))["status"], "unknown")
+        self.assertEqual(assess_compatibility(customer(), dish(3))["status"], "match")
+
+    def test_custom_allergy_is_checked_against_declared_ingredients(self):
+        profile = customer(allergies="kiwi")
+        self.assertEqual(assess_compatibility(profile, dish(1, ingredients="kiwi, rice"))["status"], "check")
 
     def test_declared_allergen_is_a_hard_exclusion_in_ingredients_and_allergens(self):
         profile = customer(allergies="peanuts")

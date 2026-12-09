@@ -41,6 +41,7 @@ html[data-theme="dark"] .button.dark:hover{background:#d9a760}
 .button.outline{border-color:var(--line);color:var(--ink)}
 .button.outline:hover{background:var(--panel-alt)}
 .welcome-card{background:radial-gradient(ellipse at 82% 12%,#6a402b 0,#45291f 42%,#321e18 100%);border:1px solid rgba(226,178,126,.13);border-radius:18px;box-shadow:0 16px 36px rgba(59,36,29,.12)}
+.welcome-card{background:linear-gradient(120deg,var(--brand-start,#173d37),var(--brand-end,#547f55))}.custom-allergy{display:flex;gap:8px;margin-top:12px}.custom-allergy input{flex:1;min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel);color:var(--ink)}.cuisine-options{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}.cuisine-options button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:8px 12px}.cuisine-options button.selected{background:var(--brand-accent,#b97842);color:white;border-color:transparent}
 .welcome-copy h2{font-size:clamp(25px,2.4vw,34px)}
 .welcome-art{background:radial-gradient(ellipse at 55% 45%,#765039 0%,#523425 42%,#35221b 79%)}
 .welcome-art:before,.welcome-art:after{border-color:rgba(240,215,185,.18)}

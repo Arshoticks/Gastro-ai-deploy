@@ -26,6 +26,11 @@ DIET_TAGS = {
     "vegan": {"vegan"},
     "vegetarian": {"vegan", "vegetarian"},
     "gluten free": {"gluten-free", "gluten free"},
+    "pescatarian": {"vegan", "vegetarian", "pescatarian"},
+    "halal": {"halal", "vegan"},
+    "keto": {"keto"},
+    "low carb": {"low-carb", "low carb", "keto"},
+    "high protein": {"high-protein", "high protein"},
 }
 
 REQUEST_INGREDIENTS = {
@@ -137,6 +142,47 @@ def allergens_blocked(customer: Any, item: Any, extra_allergens: Any = None) -> 
     )
 
 
+def assess_compatibility(customer: Any, item: Any) -> dict[str, Any]:
+    """Explain profile conflicts without presenting incomplete food data as safe."""
+    reasons: list[str] = []
+    ingredients = _values(getattr(item, "ingredients", ""))
+    complete = bool(getattr(item, "allergen_info_complete", False)) and bool(ingredients)
+    allergies = _values(getattr(customer, "allergies", ""))
+    declared_text = _normal(" ".join(ingredients + _values(getattr(item, "allergens", ""))))
+    for allergy in allergies:
+        aliases = _expanded_terms([allergy])
+        if any(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", declared_text) for term in aliases):
+            reasons.append(f"Contains or declares {allergy}")
+
+    diet = _normal(getattr(customer, "diet", ""))
+    tags = _terms(getattr(item, "diet_tags", ""))
+    if diet in DIET_TAGS and not tags.intersection(DIET_TAGS[diet]):
+        reasons.append(f"{getattr(customer, 'diet', '')} diet is not confirmed for this dish")
+
+    ingredient_text = _normal(" ".join(ingredients))
+    for disliked in _values(getattr(customer, "disliked_ingredients", "")):
+        if any(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", ingredient_text)
+               for term in _expanded_terms([disliked])):
+            reasons.append(f"Contains an ingredient you avoid: {disliked}")
+
+    budget = getattr(customer, "budget_max", None)
+    if budget is not None and getattr(item, "price", 0) > budget:
+        reasons.append(f"Above your budget of {budget:g}")
+    if int(getattr(item, "spice_level", 0) or 0) > int(getattr(customer, "spice_level", 1) or 0):
+        reasons.append("Spicier than your preferred level")
+
+    if reasons:
+        return {"status": "check", "reasons": reasons, "information_complete": complete}
+    if not complete:
+        return {"status": "unknown", "reasons": ["Information unavailable — ask restaurant staff"], "information_complete": False}
+    matches = ["No conflicts found in the declared ingredients"]
+    if diet in DIET_TAGS:
+        matches.append(f"Matches your {getattr(customer, 'diet', '')} preference")
+    if budget is not None:
+        matches.append("Within your budget")
+    return {"status": "match", "reasons": matches, "information_complete": True}
+
+
 def _semantic_scores(profile_text: str, items: list[Any]) -> dict[int, float]:
     global _semantic_model, _semantic_model_checked
     model_path = os.getenv("SENTENCE_TRANSFORMER_MODEL", "").strip()
@@ -242,6 +288,8 @@ class RecommendationEngine:
         ranked: list[dict[str, Any]] = []
         for item in items:
             if not getattr(item, "available", True):
+                continue
+            if assess_compatibility(customer, item)["status"] != "match":
                 continue
             if allergens_blocked(customer, item, extra_allergens):
                 continue

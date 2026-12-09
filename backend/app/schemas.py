@@ -45,6 +45,7 @@ class MenuItemWrite(BaseModel):
     cuisine: str = Field(default="Unknown", max_length=80)
     spice_level: int = Field(default=0, ge=0, le=5)
     allergen_info_complete: bool = False
+    calories: int | None = Field(default=None, ge=0, le=10000)
 
     @field_validator("name", "category")
     @classmethod
@@ -206,6 +207,9 @@ class RestaurantSettingsWrite(BaseModel):
     currency: str = Field(default="KZT", min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
     timezone: str = Field(default="Asia/Almaty", max_length=60)
     opening_hours: str = Field(default="", max_length=2000)
+    brand_start: str = Field(default="#173d37", pattern=r"^#[0-9a-fA-F]{6}$")
+    brand_end: str = Field(default="#547f55", pattern=r"^#[0-9a-fA-F]{6}$")
+    brand_accent: str = Field(default="#b97842", pattern=r"^#[0-9a-fA-F]{6}$")
 
     @field_validator("name")
     @classmethod

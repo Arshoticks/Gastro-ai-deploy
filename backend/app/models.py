@@ -46,6 +46,7 @@ class MenuItem(Base):
     spice_level: Mapped[int] = mapped_column(Integer, default=0)
     allergen_info_complete: Mapped[bool] = mapped_column(Boolean, default=False)
     image_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    calories: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 class Order(Base):
     __tablename__ = "orders"
@@ -121,3 +122,6 @@ class RestaurantSettings(Base):
     currency: Mapped[str] = mapped_column(String(3), default="KZT")
     timezone: Mapped[str] = mapped_column(String(60), default="Asia/Almaty")
     opening_hours: Mapped[str] = mapped_column(Text, default="")
+    brand_start: Mapped[str] = mapped_column(String(7), default="#173d37")
+    brand_end: Mapped[str] = mapped_column(String(7), default="#547f55")
+    brand_accent: Mapped[str] = mapped_column(String(7), default="#b97842")

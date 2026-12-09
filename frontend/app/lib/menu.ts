@@ -2,6 +2,7 @@ export type MenuDish = {
   id: number; name: string; category: string; description: string; price: number;
   available: boolean; ingredients: string[]; allergens: string[]; diet_tags: string[];
   allergen_info_complete: boolean; image_url?: string | null;
+  calories?: number | null; cuisine?: string; spice_level?: number;
 };
 
 // Presentation-only fixtures. These IDs are never sent to the order API.

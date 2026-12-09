@@ -51,6 +51,9 @@ type RestaurantSettings = {
   currency: string;
   timezone: string;
   opening_hours: string;
+  brand_start: string;
+  brand_end: string;
+  brand_accent: string;
 };
 
 const localeFor = (language: "ru" | "en" | "kk") => language === "kk" ? "kk-KZ" : language === "ru" ? "ru-RU" : "en-US";
@@ -430,7 +433,7 @@ export function StaffModule({ accountId }: { accountId: number }) {
 export function SettingsModule() {
   const { t } = useLanguage();
   const [settings, setSettings] = useState<RestaurantSettings>({
-    configured:false,name:"",address:"",phone:"",email:"",currency:"KZT",timezone:"Asia/Almaty",opening_hours:"",
+    configured:false,name:"",address:"",phone:"",email:"",currency:"KZT",timezone:"Asia/Almaty",opening_hours:"",brand_start:"#173d37",brand_end:"#547f55",brand_accent:"#b97842",
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -453,6 +456,9 @@ export function SettingsModule() {
     try {
       const updated=await apiRequest<RestaurantSettings>("/settings",{method:"PUT",body:JSON.stringify(payload)});
       setSettings(updated); setNotice(t("Restaurant settings saved."));
+      document.documentElement.style.setProperty("--brand-start",updated.brand_start);
+      document.documentElement.style.setProperty("--brand-end",updated.brand_end);
+      document.documentElement.style.setProperty("--brand-accent",updated.brand_accent);
     } catch (requestError) {
       setError(t(requestError instanceof Error ? requestError.message : "Could not save restaurant settings."));
     } finally { setBusy(false); }
@@ -470,6 +476,7 @@ export function SettingsModule() {
           <label className="field-label">{t("Address")}<input value={settings.address} onChange={(event) => setField("address",event.target.value)} maxLength={240}/></label>
           <div className="module-form-row"><label className="field-label">{t("Currency")}<input value={settings.currency} onChange={(event) => setField("currency",event.target.value.toUpperCase())} required minLength={3} maxLength={3}/></label><label className="field-label">{t("Time zone")}<input value={settings.timezone} onChange={(event) => setField("timezone",event.target.value)} required maxLength={60} placeholder="Asia/Almaty"/></label></div>
           <label className="field-label">{t("Opening hours")}<textarea value={settings.opening_hours} onChange={(event) => setField("opening_hours",event.target.value)} rows={4} maxLength={2000} placeholder={t("Mon–Fri 12:00–23:00\nSat–Sun 10:00–00:00")}/></label>
+          <div className="module-form-row"><label className="field-label">{t("Gradient start")}<input type="color" value={settings.brand_start} onChange={event=>setField("brand_start",event.target.value)}/></label><label className="field-label">{t("Gradient end")}<input type="color" value={settings.brand_end} onChange={event=>setField("brand_end",event.target.value)}/></label><label className="field-label">{t("Accent color")}<input type="color" value={settings.brand_accent} onChange={event=>setField("brand_accent",event.target.value)}/></label></div>
           <button type="submit" className="button dark" disabled={busy}>{busy?t("Saving…"):t("Save restaurant settings")}</button>
         </form>}
     </section>
