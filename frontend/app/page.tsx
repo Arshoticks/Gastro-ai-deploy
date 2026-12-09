@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import Image from "next/image";
 import MenuCatalog, { Compatibility } from "./components/MenuCatalog";
 import ChatAssistant from "./components/ChatAssistant";
+import RestaurantIntro from "./components/RestaurantIntro";
 import { FinanceModule, InventoryModule, SettingsModule, StaffModule } from "./components/RestaurantModules";
 import { apiAssetUrl, apiRequest, SESSION_EXPIRED_EVENT } from "./lib/api";
 import { demoMenu } from "./lib/menu";
@@ -310,6 +311,7 @@ export default function Home() {
   if (authLoading) return <main className="auth-shell"><div className="auth-card">{t("Checking your session…")}</div></main>;
   if (!account) return (
     <main className="auth-shell">
+      <RestaurantIntro />
       <div className="auth-card">
         <div className="auth-topbar">
           <div className="brand"><span className="brand-mark">GA</span><div><b>Gastro ai</b><small>{t("RESTAURANT OPERATIONS")}</small></div></div>
@@ -426,6 +428,7 @@ function Overview({customer,report,menu,recommended,setTab,placeOrder,orderBusy,
   const primaryAction = isStaff ? canManageOrders ? t("Open order ledger") : canManageInventory ? t("Review inventory") : t("Explore menu") : t("Explore menu");
   return <>
     <PageHeading eyebrow={t(isStaff?"RESTAURANT OPERATIONS":"Your personal dining")} title={isStaff?<>{t("Restaurant overview.")}</>:<>{t("Good to see you, {name}.",{name:customer?.name?.split(" ")[0] || "there"})}</>} desc={t(isStaff?"A live view of the restaurant tools available to your role.":"A little more personal, every time you sit down.")} action={<button className="button dark" onClick={()=>setTab(primaryTab)}>{primaryAction} <span>↗</span></button>}/>
+    <RestaurantIntro />
     <div className="welcome-card"><div className="welcome-copy"><span className="tag light-tag">{t(isStaff?"SERVICE SNAPSHOT":"MADE AROUND YOU")}</span><h2>{isStaff?t("Service, at a glance."):t("Your preferences. Already at the table.")}</h2><p>{t(isStaff?"Review order activity, inventory, and recorded expenses using the tools available to your role.":"We use saved preferences to help find dishes that fit. Always confirm allergy details with restaurant staff.")}</p><button className="text-button light-text" onClick={()=>setTab(isStaff?primaryTab:"My profile")}>{isStaff?primaryAction:t("Review my profile")} <span>→</span></button></div><div className="welcome-art"><div className="plate plate-outer"><div className="plate plate-inner"><div className="food-leaf leaf-one"/><div className="food-leaf leaf-two"/><div className="food-dot dot-one"/><div className="food-dot dot-two"/><div className="food-dot dot-three"/></div></div><span className="art-note">{t(isStaff?"RECORDED SERVICE DATA":"FRESH, THOUGHTFUL, YOURS")}</span></div></div>
     <div className="section-title"><div><h2>{t("Picked for you")}</h2><p>{t("Based on your current profile")}</p></div><button className="text-button" onClick={()=>setTab("Menu & matches")}>{t("See all dishes")} <span>→</span></button></div>
     <div className="dish-grid">{recommended.length?recommended.slice(0,3).map(item=><DishCard key={item.id} item={item} action={()=>placeOrder(item)} busy={orderBusy===item.id}/>):<p className="empty-cell">{t("No dishes currently match your saved preferences.")}</p>}</div>
