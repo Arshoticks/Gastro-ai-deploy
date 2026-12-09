@@ -3,10 +3,11 @@ import test from "node:test";
 import { assessDemoDish } from "../app/lib/demo-compatibility.ts";
 import { demoMenu } from "../app/lib/menu.ts";
 
-const sweet = demoMenu.find(dish => dish.name === "Сладкое настроение");
+const sweet = demoMenu.find(dish => dish.name === "Шоколадный мусс со сливками");
 
-test("milk allergy flags Sweet Mood with the stated allergen", () => {
+test("milk allergy flags sourced chocolate mousse", () => {
   assert.ok(sweet);
+  assert.equal(sweet.source_url, "https://www.bbcgoodfood.com/recipes/easy-chocolate-mousse");
   const assessment = assessDemoDish({
     allergies: ["milk"], diet: "No restriction", disliked_ingredients: [],
     budget_max: null, spice_level: 4,

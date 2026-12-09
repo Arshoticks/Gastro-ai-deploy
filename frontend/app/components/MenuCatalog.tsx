@@ -71,7 +71,7 @@ export default function MenuCatalog({ items, signedIn = false, demo = false, rec
   return <section className={styles.catalog} aria-label={t("Menu")}>
     <div className={styles.heading}><span className={styles.eyebrow}>{t("THE MENU")}</span>
       <h1>{t("What will you try today?")}</h1><p>{t("Favorite dishes and new flavors, at your own pace.")}</p></div>
-    {demo && <p className={styles.notice} role="status">{t("Demo menu · example ingredients and prices are not verified by a restaurant. Ordering is disabled.")}</p>}
+    {demo && <p className={styles.notice} role="status">{t("Demo menu · ingredients come from linked published recipes. The restaurant has not confirmed these dishes or prices. Ordering is disabled.")}</p>}
     <div className={styles.tools}>
       <div className={styles.categories} role="group" aria-label={t("Menu")}>
         {["", ...categories].map(value => <button type="button" key={value} aria-pressed={activeCategory === value} onClick={() => setCategory(value)}>{value ? t(value) : t("All dishes")}</button>)}
@@ -82,13 +82,14 @@ export default function MenuCatalog({ items, signedIn = false, demo = false, rec
     <div className={styles.grid}>{filtered.map(item => { const assessment = compatibility[String(item.id)] ?? (demo ? assessDemoDish(profile,item) : {status:"unknown" as const,reasons:["Information unavailable — ask restaurant staff"],information_complete:false}); return <article className={styles.dish} key={item.id}>
       <DishPhoto key={`${item.id}:${item.image_url}`} item={item}/>
       <div className={styles.info}><h2>{item.name}</h2>{item.description && <p>{item.description}</p>}
-        <details className={`${styles.compatibility} ${styles[assessment.status]}`} open={assessment.status === "check"}><summary>{t(assessment.status === "match" ? "Matches with your profile" : assessment.status === "check" ? "Check your profile before ordering" : demo ? "Example ingredient list is unverified — ask restaurant staff" : "Information unavailable — ask restaurant staff")}</summary><ul>{assessment.allergen_conflicts?.map((allergen,index)=><li key={`allergen-${index}`}>{t("Example recipe contains {allergen}. Avoid until restaurant staff confirms the ingredients.",{allergen:t(allergen)})}</li>)}{assessment.reasons.map((reason,index) => <li key={index}>{t(reason)}</li>)}</ul>{assessment.status === "match" && <small>{t("Confirm ingredients and cross-contact with restaurant staff.")}</small>}</details>
+        <details className={`${styles.compatibility} ${styles[assessment.status]}`} open={assessment.status === "check"}><summary>{t(assessment.status === "match" ? "Matches with your profile" : assessment.status === "check" ? "Check your profile before ordering" : demo ? "Published recipe is not confirmed by this restaurant" : "Information unavailable — ask restaurant staff")}</summary><ul>{assessment.allergen_conflicts?.map((allergen,index)=><li key={`allergen-${index}`}>{t("Published recipe contains {allergen}. Avoid until restaurant staff confirms the ingredients.",{allergen:t(allergen)})}</li>)}{assessment.reasons.map((reason,index) => <li key={index}>{t(reason)}</li>)}</ul>{assessment.status === "match" && <small>{t("Confirm ingredients and cross-contact with restaurant staff.")}</small>}</details>
         {recommendedIds.includes(item.id) && assessment.status === "match" && <small>{t("Recommended for your saved preferences")}</small>}
         <div className={styles.price}><strong>{money(item.price)}</strong><button type="button" disabled={busy} onClick={() => adjust(item.id, 1)} aria-label={`${t("Add")}: ${item.name}`}>{t("Add")} +</button></div>
         <details><summary>{t("Dish details")}</summary><p>{item.description || t("Description unavailable")}</p><p><b>{t("Ingredients")}:</b> {item.ingredients.length ? item.ingredients.map(value => t(value)).join(" · ") : t("Information unavailable — ask restaurant staff")}</p>
           {item.allergens.length > 0 && <p>{t("Declared allergens:")} {item.allergens.map(value => t(value)).join(", ")}</p>}
           <p>{t("Calories")}: {item.calories == null ? t("Unavailable") : `${item.calories} kcal`} · {t("Spice level")}: {item.spice_level == null ? t("Unavailable") : `${item.spice_level}/5`}</p>
-          <small>{t(item.allergen_info_complete ? "Allergen details on file · confirm with staff" : "Allergen details not confirmed")}</small></details>
+          {item.source_url && <p><a href={item.source_url} target="_blank" rel="noopener noreferrer">{t("View published recipe and ingredient source")} ↗</a></p>}
+          <small>{t(item.allergen_info_complete ? "Allergen details on file · confirm with staff" : "Allergen details not confirmed by restaurant")}</small></details>
         {item.id > 0 && <a className={styles.detailLink} href={`/menu/${item.id}`}>{t("Open full dish details")} →</a>}
       </div></article>; })}</div>
     {filtered.length === 0 && <p className={styles.notice}>{t(available.length ? "No dishes match your search." : "No dishes are currently available.")}</p>}

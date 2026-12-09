@@ -37,7 +37,7 @@ function canonicalAllergy(value: string): string | null {
 
 export function assessDemoDish(profile: DemoProfile | null, dish: MenuDish): DemoAssessment {
   const unknown: DemoAssessment = {
-    status: "unknown", reasons: ["Example ingredients are not verified by the restaurant."],
+    status: "unknown", reasons: ["Published ingredients are not verified by the restaurant."],
     allergen_conflicts: [], information_complete: false,
   };
   if (!profile) return unknown;

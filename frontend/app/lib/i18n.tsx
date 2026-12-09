@@ -9,6 +9,12 @@ type Messages = Record<string, Message>;
 const translations: Record<Language, Messages> = {
   en: {},
   ru: {
+    "Demo menu · ingredients come from linked published recipes. The restaurant has not confirmed these dishes or prices. Ordering is disabled.": "Демоменю: состав взят из опубликованных рецептов по ссылкам. Ресторан не подтвердил блюда и цены. Заказ отключён.",
+    "Published recipe is not confirmed by this restaurant": "Ресторан не подтвердил состав из рецепта",
+    "Published ingredients are not verified by the restaurant.": "Состав указан по опубликованному рецепту, но не проверен рестораном.",
+    "Published recipe contains {allergen}. Avoid until restaurant staff confirms the ingredients.": "В рецепте-источнике есть {allergen}. При аллергии не выбирайте блюдо без подтверждения состава рестораном.",
+    "View published recipe and ingredient source": "Посмотреть рецепт и источник состава",
+    "Allergen details not confirmed by restaurant": "Аллергены не подтверждены рестораном",
     "Demo menu · example ingredients and prices are not verified by a restaurant. Ordering is disabled.": "Пример меню: состав и цены не подтверждены рестораном. Заказ отключён.",
     "Example ingredient list is unverified — ask restaurant staff": "Примерный состав не подтверждён — уточните у сотрудников",
     "Example ingredients are not verified by the restaurant.": "Это примерный состав. Ресторан ещё не подтвердил ингредиенты и аллергены.",
@@ -343,6 +349,12 @@ const translations: Record<Language, Messages> = {
     "The request could not be completed ({status}).": "Не удалось выполнить запрос ({status}).",
   },
   kk: {
+    "Demo menu · ingredients come from linked published recipes. The restaurant has not confirmed these dishes or prices. Ordering is disabled.": "Үлгі мәзір: құрам сілтемедегі жарияланған рецептерден алынған. Мейрамхана тағамдар мен бағаларды растамаған. Тапсырыс өшірілген.",
+    "Published recipe is not confirmed by this restaurant": "Рецепт құрамы мейрамханамен расталмаған",
+    "Published ingredients are not verified by the restaurant.": "Құрам жарияланған рецепттен алынған, бірақ мейрамханамен тексерілмеген.",
+    "Published recipe contains {allergen}. Avoid until restaurant staff confirms the ingredients.": "Рецептте {allergen} бар. Аллергияңыз болса, құрамы расталмайынша тағамды таңдамаңыз.",
+    "View published recipe and ingredient source": "Рецепт пен құрам дереккөзін қарау",
+    "Allergen details not confirmed by restaurant": "Аллергендер мейрамханамен расталмаған",
     "Demo menu · example ingredients and prices are not verified by a restaurant. Ordering is disabled.": "Мәзір үлгісі: құрам мен бағалар мейрамханамен расталмаған. Тапсырыс өшірілген.",
     "Example ingredient list is unverified — ask restaurant staff": "Құрам үлгісі расталмаған — қызметкерлерден сұраңыз",
     "Example ingredients are not verified by the restaurant.": "Бұл үлгі құрам. Мейрамхана ингредиенттер мен аллергендерді әлі растаған жоқ.",
